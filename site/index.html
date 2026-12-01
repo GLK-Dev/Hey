@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hey - declarative desktop UI for Rust</title>
-<meta name="description" content="Hey is a Rust UI framework: MVU architecture, flexbox layout, design-token themes, CPU and GPU renderers, accessibility and i18n built in.">
+<meta name="description" content="Hey is a Rust UI framework: MVU architecture, flexbox layout, design-token themes, CPU and GPU renderers, accessibility and i18n built in. Colour emoji, RTL, spring motion, optical materials, time-travel debugging and an MCP agent API.">
 <meta property="og:title" content="Hey - declarative desktop UI for Rust">
 <meta property="og:description" content="MVU, flexbox, design tokens, CPU + GPU rendering, accessibility and i18n.">
 <meta property="og:image" content="https://glk-dev.github.io/Hey/assets/banner.png">
@@ -19,6 +19,7 @@
   <a class="brand" href="./"><img src="assets/logo.svg" alt="">Hey</a>
   <span class="sp"></span>
   <a class="l" href="#features">Features</a>
+  <a class="l" href="#new">New</a>
   <a class="l" href="#themes">Themes</a>
   <a class="l" href="wiki/">Wiki</a>
   <a class="l" href="https://github.com/GLK-Dev/Hey">GitHub</a>
@@ -57,7 +58,7 @@
 
 <section id="features">
   <h2>Built for real applications</h2>
-  <p>Everything between the OS window and the pixel, in one workspace of 12 crates.</p>
+  <p>Everything between the OS window and the pixel, in one workspace of 15 crates.</p>
   <div class="grid">
     <div class="card chamfer"><h3>MVU architecture</h3><p>One model, one <code>update</code>, one <code>view</code>. Views are reconciled into an arena with generational node ids.</p></div>
     <div class="card chamfer"><h3>Flexbox layout</h3><p>Our own flex engine with scroll containers, clipping, wheel bubbling and draggable scrollbars.</p></div>
@@ -68,6 +69,22 @@
   </div>
 </section>
 
+<section id="new">
+  <h2>Recently shipped</h2>
+  <p>On <code>main</code> since 0.1.0. The full list is in <a href="wiki/WHATS_NEW.html">What's new</a> and the <a href="https://github.com/GLK-Dev/Hey/blob/main/CHANGELOG.md">changelog</a>.</p>
+  <div class="grid">
+    <div class="card chamfer"><h3>Colour emoji and fonts</h3><p><code>COLR</code> v0/v1, <code>CBDT</code> and <code>sbix</code> on both renderers, variable-font instances, lazy system fallback fonts and SDF text on the GPU.</p></div>
+    <div class="card chamfer"><h3>Right-to-left layout</h3><p><code>Ui::set_direction</code> mirrors rows, spacing, alignment and the controls themselves, with a per-subtree override.</p></div>
+    <div class="card chamfer"><h3>Motion</h3><p><code>hey-motion</code>: analytic springs, decay and rubber-band overscroll. Smooth scrolling with fling and layout morphing by key.</p></div>
+    <div class="card chamfer"><h3>Optical materials</h3><p>Liquid Glass, Chamfered Crystal, Brushed Metal and Neon Edge: SDF shapes with refraction on CPU and GPU. Oklch, APCA and HDR colour.</p></div>
+    <div class="card chamfer"><h3>Windows and docking</h3><p>Multiple windows from one MVU model, dockable tabbed panels, a <code>Canvas</code> widget, cross-thread messages, streams and timers.</p></div>
+    <div class="card chamfer"><h3>Devtools</h3><p>Time-travel debugging, a display-list inspector with frame diff, session capture with bit-exact replay and per-frame timing stats.</p></div>
+    <div class="card chamfer"><h3>Quality gates</h3><p><code>TestApp</code>, accessibility, focus-order and layout lints, WCAG and APCA audits, text-scale and RTL matrices, pseudo-localization, a design-token contract in CI.</p></div>
+    <div class="card chamfer"><h3>AI agents</h3><p><code>hey-agent</code>: a semantic UI tree, an MCP server over stdio and TCP, validated generative UI and self-healing replay.</p></div>
+    <div class="card chamfer"><h3>Fully documented</h3><p>Every public item in all 15 crates has rustdoc, and <code>missing_docs</code> is enforced. CPU-only builds are 2.0 MB.</p></div>
+  </div>
+</section>
+
 <section>
   <h2>Measured, not promised</h2>
   <p>Windows, release build, <code>examples/counter</code>.</p>
@@ -75,7 +92,7 @@
     <div class="stat"><b>8.6 ms</b><span>input to frame, 1080p CPU</span></div>
     <div class="stat"><b>~140 ms</b><span>cold start to window</span></div>
     <div class="stat"><b>0</b><span>idle redraws</span></div>
-    <div class="stat"><b>12</b><span>crates, one workspace</span></div>
+    <div class="stat"><b>15</b><span>crates, one workspace</span></div>
   </div>
 </section>
 
@@ -107,7 +124,7 @@
 
 <footer>
   <span>&copy; Vitaly Golik (GLK-Dev) &middot; GUIL 1.0: non-commercial, source stays available</span>
-  <span><a href="wiki/">Wiki</a> &middot; <a href="wiki/ROADMAP.html">Roadmap</a> &middot; <a href="https://github.com/GLK-Dev/Hey/blob/main/CHANGELOG.md">Changelog</a></span>
+  <span><a href="wiki/">Wiki</a> &middot; <a href="wiki/WHATS_NEW.html">What's new</a> &middot; <a href="wiki/ROADMAP.html">Roadmap</a> &middot; <a href="https://github.com/GLK-Dev/Hey/blob/main/CHANGELOG.md">Changelog</a></span>
 </footer>
 </div>
 </body>

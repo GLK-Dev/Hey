@@ -21,7 +21,7 @@ Goal: the first publishable version.
 Deferred by the owner (2026-11-26): crates.io work (name check, `cargo package` CI gate, publishing). Development continues with 0.2; these items stay open.
 
 - [ ] API review using the checklist in `API_POLICY.md`:
-  - `#![warn(missing_docs)]` in every public crate, then fix the warnings (done: i18n, icons, render-cpu, render-gpu; backlog ~500 items in the other seven).
+  - [x] `#![warn(missing_docs)]` in every public crate, with every public item documented (all 15 crates).
   - [x] `#[non_exhaustive]` on `UiEvent`, `DrawCmd`, `Role` and `GpuError`.
   - [x] Typed errors: `hey_shell::Error`, `hey_i18n::I18nError`.
   - [x] No `unwrap` in library code outside tests (shell runtime failures no longer panic; the remaining `expect` calls document internal invariants).
@@ -96,4 +96,4 @@ Order: 4 (mostly done), 1, 3, 5, 6, 7, 8, 2, 9, 10.
 
 ## After 1.0
 
-See Phase 11 in `DEVELOPMENT_PLAN.md`: vello backend, reactive signals and a `ui!{}` macro, devtools inspector, web and mobile, docking.
+See Phase 11 in `DEVELOPMENT_PLAN.md`: vello backend, reactive signals and a `ui!{}` macro, web and mobile. Docking and the devtools inspector, once planned for after 1.0, are already done (see the Differentiators track above).

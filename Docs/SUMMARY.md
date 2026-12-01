@@ -2,10 +2,12 @@
 
 [Hey](README.md)
 
+- [What's new](WHATS_NEW.md)
 - [Getting started](GETTING_STARTED.md)
 - [Cookbook](COOKBOOK.md)
 - [Architecture](ARCHITECTURE.md)
 - [API policy](API_POLICY.md)
+- [Binary size](BINARY_SIZE.md)
 - [Roadmap](ROADMAP.md)
 - [Development plan](DEVELOPMENT_PLAN.md)
 - [Architecture decisions](ADR/README.md)
