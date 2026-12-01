@@ -3,10 +3,11 @@
 //! Public application API (MVU): `App::new(model).update(f).view(f).theme(t).run()`.
 //!
 //! Loop: event → `Ui` puts `Msg` into `MsgSink` → `update(&mut model, msg) -> Command` →
-//! `view(&model)` → `Ui::reconcile`. Background tasks (`Command::perform`) run on threads,
-//! results come back via `mpsc` and are polled in `tick()`.
+//! `view(&model)` → `Ui::reconcile`. Background tasks (`Command::perform`, `Command::stream`) and
+//! any thread holding a [`MsgSender`] send messages over `mpsc` and wake the loop, which collects
+//! them in `tick()`. Timers (`Command::after`, `App::every`) set the loop's next wake deadline.
 
-use crate::{Error, ShellApp, WindowConfig, WindowKey, MAIN_WINDOW};
+use crate::{Error, ShellApp, Waker, WindowConfig, WindowKey, MAIN_WINDOW};
 use hey_core::{MsgSink, Size, UiEvent};
 use hey_draw::{DisplayList, Viewport};
 use hey_style::Theme;
@@ -14,8 +15,56 @@ use hey_text::{FontId, Fonts};
 use hey_widgets::{Ui, View};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Sends messages into the app from any thread and wakes the event loop (`Send + Sync`, cheap to clone).
+///
+/// Get one from [`Command::stream`] or [`Runtime::sender`]. Messages are delivered in order on the
+/// UI thread, through `update`, on the next `tick`.
+pub struct MsgSender<Msg> {
+    tx: mpsc::Sender<Msg>,
+    waker: Arc<OnceLock<Waker>>,
+    redraw: Arc<AtomicBool>,
+}
+
+impl<Msg> Clone for MsgSender<Msg> {
+    fn clone(&self) -> Self {
+        MsgSender { tx: self.tx.clone(), waker: self.waker.clone(), redraw: self.redraw.clone() }
+    }
+}
+
+impl<Msg> std::fmt::Debug for MsgSender<Msg> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MsgSender")
+    }
+}
+
+impl<Msg> MsgSender<Msg> {
+    /// Queues `msg` and wakes the loop. `false` means the app has exited (the message is dropped),
+    /// so a producer thread can stop.
+    pub fn send(&self, msg: Msg) -> bool {
+        let ok = self.tx.send(msg).is_ok();
+        if ok {
+            self.wake();
+        }
+        ok
+    }
+
+    /// Asks for a repaint without a message (e.g. external state the view reads changed).
+    pub fn request_redraw(&self) {
+        self.redraw.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    fn wake(&self) {
+        if let Some(w) = self.waker.get() {
+            w.wake();
+        }
+    }
+}
 
 /// State of a background operation for displaying idle/loading/success/error.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -44,6 +93,7 @@ impl<T> TaskState<T> {
 const DEFAULT_FONT: &[u8] = hey_text::DEFAULT_FONT;
 
 type Job<Msg> = Box<dyn FnOnce() -> Msg + Send>;
+type StreamJob<Msg> = Box<dyn FnOnce(MsgSender<Msg>) + Send>;
 
 /// Side effect returned from `update`.
 pub enum Command<Msg> {
@@ -52,6 +102,10 @@ pub enum Command<Msg> {
     Msg(Msg),
     /// Run work on a background thread; the result is turned into a `Msg`.
     Task(Job<Msg>),
+    /// Run work on a background thread that sends any number of messages (progress, chunks).
+    Stream(StreamJob<Msg>),
+    /// Deliver the message once the duration has passed (a one-shot timer on the UI thread).
+    After(Duration, Msg),
     Batch(Vec<Command<Msg>>),
     /// Open an extra window; its content comes from `App::window_view`. Ignored for
     /// `MAIN_WINDOW`, a key that is already open, or when no window view is set.
@@ -72,6 +126,17 @@ impl<Msg: Send + 'static> Command<Msg> {
     /// `work` runs on a separate thread, `map` turns the result into a `Msg`.
     pub fn perform<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, map: impl FnOnce(T) -> Msg + Send + 'static) -> Self {
         Command::Task(Box::new(move || map(work())))
+    }
+
+    /// `work` runs on a separate thread and sends messages through the [`MsgSender`] as it goes;
+    /// each one wakes the loop. The thread may keep the sender (or clones) as long as it likes.
+    pub fn stream(work: impl FnOnce(MsgSender<Msg>) + Send + 'static) -> Self {
+        Command::Stream(Box::new(work))
+    }
+
+    /// Deliver `msg` after `delay` (no thread; the loop sleeps until the deadline).
+    pub fn after(delay: Duration, msg: Msg) -> Self {
+        Command::After(delay, msg)
     }
 
     /// Open the extra window `key` (see `App::window_view`).
@@ -151,9 +216,24 @@ pub struct App<M, Msg: Send + 'static> {
     window: WindowConfig,
     init: Command<Msg>,
     time_travel: Option<TtHooks<M, Msg>>,
+    every: Vec<(Duration, Rc<dyn Fn() -> Msg>)>,
 }
 
 type TtHooks<M, Msg> = (CloneFn<M>, LabelFn<Msg>);
+
+/// A timer on the UI thread: due time plus a one-shot message or a periodic factory.
+enum Timer<Msg> {
+    Once(Instant, Msg),
+    Every(Instant, Duration, Rc<dyn Fn() -> Msg>),
+}
+
+impl<Msg> Timer<Msg> {
+    fn due(&self) -> Instant {
+        match self {
+            Timer::Once(at, _) | Timer::Every(at, _, _) => *at,
+        }
+    }
+}
 
 impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
     pub fn new(model: M) -> Self {
@@ -170,7 +250,15 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             window: WindowConfig::default(),
             init: Command::None,
             time_travel: None,
+            every: Vec::new(),
         }
+    }
+
+    /// Send `make()` every `period` (clamped to at least 1 ms) for the app's lifetime, e.g. a clock
+    /// or a status refresh. The loop sleeps until the next due time; no thread is used.
+    pub fn every(mut self, period: Duration, make: impl Fn() -> Msg + 'static) -> Self {
+        self.every.push((period.max(Duration::from_millis(1)), Rc::new(make)));
+        self
     }
 
     /// Dev feature: keep a model snapshot after every message (the last 1000) so Ctrl+Shift+Left /
@@ -232,7 +320,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
 
     /// Load theme `id` from a `themes.json`-format file and reload it whenever the file changes (hot reload).
     /// A failed initial load keeps the `theme`; a failed reload keeps the current theme.
-    /// While watching, the loop wakes every ~16 ms to poll the file, so use it during development.
+    /// While watching, the loop wakes every 250 ms to check the file's modification time.
     pub fn watch_theme(mut self, path: impl Into<PathBuf>, id: impl Into<String>) -> Self {
         self.theme_file = Some((path.into(), id.into()));
         self
@@ -319,6 +407,9 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             watch,
             last_tick: std::time::Instant::now(),
             dirty: true,
+            waker: Arc::new(OnceLock::new()),
+            redraw: Arc::new(AtomicBool::new(false)),
+            timers: self.every.into_iter().map(|(p, f)| Timer::Every(Instant::now() + p, p, f)).collect(),
         };
         rt.run_command(self.init);
         rt.rebuild();
@@ -356,6 +447,10 @@ impl ThemeWatch {
 
     fn mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
         std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    }
+
+    fn next_check(&self) -> Instant {
+        self.checked + Self::INTERVAL
     }
 
     fn load(&self) -> Result<Theme, hey_style::ThemeError> {
@@ -404,6 +499,11 @@ pub struct Runtime<M, Msg: Send + 'static> {
     watch: Option<ThemeWatch>,
     last_tick: std::time::Instant,
     dirty: bool,
+    /// Set once by the shell (`set_waker`); shared with every [`MsgSender`].
+    waker: Arc<OnceLock<Waker>>,
+    /// Set by [`MsgSender::request_redraw`], cleared by `tick`.
+    redraw: Arc<AtomicBool>,
+    timers: Vec<Timer<Msg>>,
 }
 
 impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
@@ -479,17 +579,57 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
             Command::Batch(v) => v.into_iter().for_each(|c| self.run_command(c)),
             Command::OpenWindow(key, cfg) => self.open_window(key, cfg),
             Command::CloseWindow(key) => self.close_window(key),
-            Command::Task(job) => {
-                let tx = self.tx.clone();
-                let n = self.in_flight.clone();
-                n.fetch_add(1, Ordering::SeqCst);
-                std::thread::spawn(move || {
-                    let msg = job();
-                    let _ = tx.send(msg);
-                    n.fetch_sub(1, Ordering::SeqCst);
-                });
+            Command::Task(job) => self.spawn(move |tx| {
+                tx.send(job());
+            }),
+            Command::Stream(job) => self.spawn(job),
+            Command::After(delay, msg) => self.timers.push(Timer::Once(Instant::now() + delay, msg)),
+        }
+    }
+
+    /// Runs `job` on a new thread with a sender; counted in `in_flight` until it returns.
+    fn spawn(&mut self, job: impl FnOnce(MsgSender<Msg>) + Send + 'static) {
+        let tx = self.sender();
+        let n = self.in_flight.clone();
+        n.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            job(tx.clone());
+            n.fetch_sub(1, Ordering::SeqCst);
+            tx.wake(); // let the loop notice the task is done (`pending` may change)
+        });
+    }
+
+    /// A thread-safe handle that sends messages into this app and wakes the event loop.
+    /// Messages sent before the window exists are delivered on the first `tick`/`poll`.
+    pub fn sender(&self) -> MsgSender<Msg> {
+        MsgSender { tx: self.tx.clone(), waker: self.waker.clone(), redraw: self.redraw.clone() }
+    }
+
+    /// Fires every timer that is due at `now`; `true` if any fired.
+    fn fire_timers(&mut self, now: Instant) -> bool {
+        if !self.timers.iter().any(|t| t.due() <= now) {
+            return false;
+        }
+        let mut keep = Vec::with_capacity(self.timers.len());
+        for t in std::mem::take(&mut self.timers) {
+            match t {
+                Timer::Once(at, msg) if at <= now => self.sink.send(msg),
+                Timer::Every(at, p, f) if at <= now => {
+                    self.sink.send(f());
+                    // Skip missed periods instead of firing a burst after a stall.
+                    let mut next = at + p;
+                    if next <= now {
+                        next = now + p;
+                    }
+                    keep.push(Timer::Every(next, p, f));
+                }
+                t => keep.push(t),
             }
         }
+        // Timers added by commands while firing (none here: sink only queues) are kept too.
+        keep.append(&mut self.timers);
+        self.timers = keep;
+        true
     }
 
     /// Run all pending messages through `update`; `true` if anything was processed.
@@ -692,7 +832,8 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
     }
 
     fn tick(&mut self) -> bool {
-        let mut redraw = self.poll();
+        let fired = self.fire_timers(Instant::now());
+        let mut redraw = self.poll() | fired | self.redraw.swap(false, Ordering::SeqCst);
         if let Some(t) = self.watch.as_mut().and_then(ThemeWatch::changed) {
             for ui in self.parked.values_mut() {
                 ui.set_theme(t.clone());
@@ -717,7 +858,19 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
     }
 
     fn pending(&self) -> bool {
-        self.watch.is_some() || self.ui.animating() || self.parked.values().any(Ui::animating) || self.in_flight.load(Ordering::SeqCst) > 0
+        // With a waker installed, background threads wake the loop themselves; without one
+        // (a custom host), fall back to polling while tasks run.
+        let unwakeable = self.waker.get().is_none() && self.in_flight.load(Ordering::SeqCst) > 0;
+        self.ui.animating() || self.parked.values().any(Ui::animating) || unwakeable
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        let _ = self.waker.set(waker);
+    }
+
+    fn next_wake(&self) -> Option<Instant> {
+        let timers = self.timers.iter().map(Timer::due);
+        timers.chain(self.watch.as_ref().map(ThemeWatch::next_check)).min()
     }
 
     fn cursor(&self) -> hey_core::CursorIcon {

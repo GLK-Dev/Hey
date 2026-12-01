@@ -365,3 +365,97 @@ fn docking_floats_a_panel_into_its_own_window() {
     }
     assert_eq!(rt.model().dock.main().unwrap().panels().len(), 2);
 }
+
+// --- Cross-thread messages, timers and wakeups ---
+
+#[derive(Debug)]
+enum TMsg {
+    Got(u32),
+    Start,
+    After,
+    Tick,
+}
+
+fn t_update(m: &mut Vec<u32>, msg: TMsg) -> Command<TMsg> {
+    match msg {
+        TMsg::Got(n) => {
+            m.push(n);
+            Command::none()
+        }
+        TMsg::Start => Command::stream(|tx| {
+            for n in 1..=3 {
+                tx.send(TMsg::Got(n));
+            }
+        }),
+        TMsg::After => Command::after(Duration::ZERO, TMsg::Got(7)),
+        TMsg::Tick => {
+            m.push(100);
+            Command::none()
+        }
+    }
+}
+
+fn t_runtime() -> hey_shell::Runtime<Vec<u32>, TMsg> {
+    App::new(Vec::new()).update(t_update).view(|_: &Vec<u32>| Vec::<View<TMsg>>::new()).build().unwrap()
+}
+
+/// Ticks until `done` holds or a deadline passes.
+fn settle(rt: &mut hey_shell::Runtime<Vec<u32>, TMsg>, done: impl Fn(&Vec<u32>) -> bool) {
+    let t = Instant::now();
+    while !done(rt.model()) && t.elapsed() < Duration::from_secs(5) {
+        rt.tick();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn sender_delivers_from_another_thread_and_wakes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let mut rt = t_runtime();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w = wakes.clone();
+    rt.set_waker(hey_shell::Waker::new(move || {
+        w.fetch_add(1, Ordering::SeqCst);
+    }));
+    let tx = rt.sender();
+    std::thread::spawn(move || assert!(tx.send(TMsg::Got(5)))).join().unwrap();
+    assert!(wakes.load(Ordering::SeqCst) >= 1);
+    assert!(rt.tick());
+    assert_eq!(rt.model(), &vec![5]);
+    // A redraw request without a message still makes the next tick repaint.
+    rt.sender().request_redraw();
+    assert!(rt.tick());
+    assert!(!rt.tick());
+}
+
+#[test]
+fn stream_delivers_messages_in_order_without_polling() {
+    let mut rt = t_runtime();
+    rt.set_waker(hey_shell::Waker::new(|| {}));
+    rt.sender().send(TMsg::Start);
+    rt.tick();
+    // With a waker, running tasks do not keep the loop polling.
+    assert!(!rt.pending());
+    settle(&mut rt, |m| m.len() == 3);
+    assert_eq!(rt.model(), &vec![1, 2, 3]);
+}
+
+#[test]
+fn after_and_every_are_deadlines() {
+    let mut rt = App::new(Vec::new())
+        .update(t_update)
+        .view(|_: &Vec<u32>| Vec::<View<TMsg>>::new())
+        .every(Duration::from_millis(5), || TMsg::Tick)
+        .build()
+        .unwrap();
+    let first = rt.next_wake().expect("every arms a timer");
+    assert!(first > Instant::now() - Duration::from_millis(1));
+    rt.sender().send(TMsg::After);
+    rt.tick(); // runs update -> Command::after(0)
+    assert!(rt.next_wake().unwrap() <= Instant::now());
+    settle(&mut rt, |m| m.contains(&7) && m.iter().filter(|&&n| n == 100).count() >= 2);
+    assert!(rt.model().contains(&7));
+    assert!(rt.model().iter().filter(|&&n| n == 100).count() >= 2, "every reschedules");
+    assert!(rt.next_wake().unwrap() > Instant::now() - Duration::from_millis(1));
+}

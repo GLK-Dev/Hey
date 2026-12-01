@@ -15,7 +15,7 @@ mod input;
 /// Version of the Hey framework (the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use app::{App, Command, Seek, TaskState};
+pub use app::{App, Command, MsgSender, Runtime, Seek, TaskState};
 pub use clipboard::{install_system_clipboard, SystemClipboard};
 pub use dialog::{confirm, message, open_file, open_files, pick_folder, save_file};
 pub use error::Error;
@@ -142,7 +142,6 @@ pub trait ShellApp {
         None
     }
 
-    /// Called when the loop wakes up: collect background task results; `true` means a redraw is needed.
     /// Accessibility snapshot of the last laid-out frame (`None` — accessibility is not supported).
     fn a11y_tree(&mut self) -> Option<hey_widgets::A11yTree> {
         None
@@ -153,13 +152,25 @@ pub trait ShellApp {
         false
     }
 
+    /// Called when the loop wakes up (after events, a [`Waker::wake`], a [`next_wake`](ShellApp::next_wake)
+    /// deadline or a `pending` poll): collect background results and fire timers; `true` means a redraw is needed.
     fn tick(&mut self) -> bool {
         false
     }
 
-    /// Whether background work is running: then the loop polls `tick` every ~16 ms instead of waiting for events.
+    /// Whether work is running that cannot wake the loop itself (e.g. an animation): then the loop
+    /// polls `tick` every ~16 ms instead of waiting for events.
     fn pending(&self) -> bool {
         false
+    }
+
+    /// Called once before the event loop starts. The [`Waker`] is `Send + Sync`: calling it from any
+    /// thread makes the loop run `tick` soon, so background work does not need `pending` polling.
+    fn set_waker(&mut self, _waker: Waker) {}
+
+    /// Earliest moment `tick` must run even without events (timers, file polling); `None`: no deadline.
+    fn next_wake(&self) -> Option<std::time::Instant> {
+        None
     }
 
     /// Which cursor to show now (after events are processed).
@@ -198,7 +209,29 @@ impl Default for WindowConfig {
     }
 }
 
-pub fn run<A: ShellApp>(cfg: WindowConfig, app: A) -> Result<(), Error> {
+/// Wakes the event loop from any thread so it runs [`ShellApp::tick`]. Cheap to clone.
+#[derive(Clone)]
+pub struct Waker(Arc<dyn Fn() + Send + Sync>);
+
+impl Waker {
+    /// Wraps a wake function (the shell's is an event-loop proxy; tests can count calls).
+    pub fn new(f: impl Fn() + Send + Sync + 'static) -> Self {
+        Waker(Arc::new(f))
+    }
+
+    /// Asks the loop to run `tick`. Several wakes before the loop gets to it collapse into one tick.
+    pub fn wake(&self) {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for Waker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Waker")
+    }
+}
+
+pub fn run<A: ShellApp>(cfg: WindowConfig, mut app: A) -> Result<(), Error> {
     #[cfg(feature = "profiling")]
     {
         use tracing_subscriber::fmt::format::FmtSpan;
@@ -213,6 +246,10 @@ pub fn run<A: ShellApp>(cfg: WindowConfig, app: A) -> Result<(), Error> {
     install_system_clipboard();
     let event_loop = EventLoop::<a11y::UserEvent>::with_user_event().build().map_err(|e| Error::EventLoop(e.to_string()))?;
     let proxy = event_loop.create_proxy();
+    let wake_proxy = proxy.clone();
+    app.set_waker(Waker::new(move || {
+        let _ = wake_proxy.send_event(a11y::UserEvent::Wake);
+    }));
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut shell = Shell { cfg, app, windows: HashMap::new(), proxy };
     event_loop.run_app(&mut shell).map_err(|e| Error::EventLoop(e.to_string()))
@@ -489,7 +526,8 @@ impl<A: ShellApp> Shell<A> {
 
 impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
     fn user_event(&mut self, _el: &ActiveEventLoop, event: a11y::UserEvent) {
-        let a11y::UserEvent::Access(ev) = event;
+        // `Wake` needs no handling here: `about_to_wait` runs `tick` after every batch of events.
+        let a11y::UserEvent::Access(ev) = event else { return };
         let Some(win) = self.windows.get_mut(&ev.window_id) else { return };
         self.app.focus_window(win.key);
         let title = win.title.clone();
@@ -517,11 +555,12 @@ impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
             self.redraw_all();
         }
         self.spawn_requested(el);
-        el.set_control_flow(if pending {
-            ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(16))
-        } else {
-            ControlFlow::Wait
-        });
+        let poll = pending.then(|| std::time::Instant::now() + std::time::Duration::from_millis(16));
+        let deadline = match (poll, self.app.next_wake()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        el.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {

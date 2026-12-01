@@ -68,6 +68,7 @@ impl InputState {
                 }]
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                // winit's sign is kept: wheel down gives dy < 0 (see `UiEvent::Wheel`).
                 let (dx, dy) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => {
                         let k = LINE_PX * if self.scale > 0.0 { self.scale as f32 } else { 1.0 };

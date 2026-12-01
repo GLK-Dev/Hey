@@ -81,6 +81,11 @@ pub enum UiEvent {
     },
     PointerLeave,
     /// Wheel scroll. `pos` and the deltas are physical pixels; `Ui::event` divides them by the DPI scale.
+    ///
+    /// The sign follows winit and the OS: the deltas say which way the *content* moves, not the
+    /// viewport. Wheel down (towards the user) gives `dy < 0`; wheel right or swipe left gives `dx < 0`.
+    /// To get the change of a scroll offset (positive = scroll down/right), use
+    /// [`UiEvent::scroll_delta`], which negates both.
     Wheel {
         pos: Point,
         dx: f32,
@@ -111,6 +116,17 @@ pub enum UiEvent {
     FileHoverCancelled,
 }
 
+impl UiEvent {
+    /// For a [`UiEvent::Wheel`], how far a scroll offset should move: `(x, y)` with positive values
+    /// meaning scroll down/right (wheel down gives `y > 0`). Same units as the event. `None` otherwise.
+    pub fn scroll_delta(&self) -> Option<(f32, f32)> {
+        match self {
+            UiEvent::Wheel { dx, dy, .. } => Some((-dx, -dy)),
+            _ => None,
+        }
+    }
+}
+
 /// Mouse cursor shape over an element.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorIcon {
@@ -135,6 +151,15 @@ mod modifier_tests {
         let logo = Modifiers { logo: true, ..Default::default() };
         assert!(ctrl.command_for(false) && !logo.command_for(false));
         assert!(logo.command_for(true) && !ctrl.command_for(true));
+    }
+
+    #[test]
+    fn scroll_delta_is_viewport_direction() {
+        use super::UiEvent;
+        use crate::Point;
+        let wheel_down = UiEvent::Wheel { pos: Point::new(0.0, 0.0), dx: 0.0, dy: -48.0 };
+        assert_eq!(wheel_down.scroll_delta(), Some((-0.0, 48.0)));
+        assert_eq!(UiEvent::PointerLeave.scroll_delta(), None);
     }
 
     #[test]

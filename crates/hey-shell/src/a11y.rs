@@ -5,10 +5,12 @@
 use accesskit::{Action, Node, NodeId, Rect, Role as AkRole, TreeId, TreeInfo, TreeUpdate};
 use hey_widgets::{A11yAction, A11yTree, Role};
 
-/// Wraps AccessKit window events so they can travel through the winit event loop.
+/// Events that travel through the winit event loop: AccessKit window events and cross-thread wakeups.
 #[derive(Debug)]
 pub enum UserEvent {
     Access(accesskit_winit::Event),
+    /// Sent by a [`crate::Waker`] from any thread; the loop then runs `ShellApp::tick`.
+    Wake,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
