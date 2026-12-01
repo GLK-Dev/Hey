@@ -17,3 +17,4 @@ hey-text = { path = "../hey-text", version = "0.1.0" }
 hey-draw = { path = "../hey-draw", version = "0.1.0" }
 hey-widgets = { path = "../hey-widgets", version = "0.1.0" }
 hey-render-cpu = { path = "../hey-render-cpu", version = "0.1.0" }
+hey-shell = { path = "../hey-shell", version = "0.1.0" }

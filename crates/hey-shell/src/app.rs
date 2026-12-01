@@ -412,6 +412,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             timers: self.every.into_iter().map(|(p, f)| Timer::Every(Instant::now() + p, p, f)).collect(),
             acc: RuntimeStats::default(),
             last_stats: RuntimeStats::default(),
+            clock: Duration::ZERO,
         };
         rt.run_command(self.init);
         rt.rebuild();
@@ -529,6 +530,8 @@ pub struct Runtime<M, Msg: Send + 'static> {
     /// Work since the last frame; moved to `last_stats` by `frame`.
     acc: RuntimeStats,
     last_stats: RuntimeStats,
+    /// Offset added to the wall clock for timers; moved forward by [`Runtime::advance_clock`].
+    clock: Duration,
 }
 
 impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
@@ -610,7 +613,7 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
                 tx.send(job());
             }),
             Command::Stream(job) => self.spawn(job),
-            Command::After(delay, msg) => self.timers.push(Timer::Once(Instant::now() + delay, msg)),
+            Command::After(delay, msg) => self.timers.push(Timer::Once(self.now() + delay, msg)),
         }
     }
 
@@ -761,8 +764,25 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
         got | self.pump()
     }
 
+    /// Timer time: the wall clock plus the [`advance_clock`](Self::advance_clock) offset.
+    fn now(&self) -> Instant {
+        Instant::now() + self.clock
+    }
+
+    /// Moves the timer clock forward by `d` without waiting, so [`Command::after`] and
+    /// [`App::every`] timers fire deterministically in tests: the next `tick` fires every timer
+    /// due by then (an `every` timer fires once, skipping missed periods). Animations keep real time.
+    pub fn advance_clock(&mut self, d: Duration) {
+        self.clock += d;
+    }
+
+    /// Background tasks ([`Command::perform`], [`Command::stream`]) that have not returned yet.
+    pub fn tasks_in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
+    }
+
     fn tick_inner(&mut self) -> bool {
-        let fired = self.fire_timers(Instant::now());
+        let fired = self.fire_timers(self.now());
         let mut redraw = self.poll() | fired | self.redraw.swap(false, Ordering::SeqCst);
         if let Some(t) = self.watch.as_mut().and_then(ThemeWatch::changed) {
             for ui in self.parked.values_mut() {
@@ -914,7 +934,8 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
     }
 
     fn next_wake(&self) -> Option<Instant> {
-        let timers = self.timers.iter().map(Timer::due);
+        // Timers run on the shifted clock; the event loop waits on the wall clock.
+        let timers = self.timers.iter().map(|t| t.due().checked_sub(self.clock).unwrap_or(t.due()));
         timers.chain(self.watch.as_ref().map(ThemeWatch::next_check)).min()
     }
 

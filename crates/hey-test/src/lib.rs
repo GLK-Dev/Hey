@@ -12,9 +12,11 @@
 //! h.screenshot(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"), "after_undo");
 //! ```
 
+mod app;
 mod audit;
 mod layout;
 
+pub use app::TestApp;
 pub use audit::{audit_tree, Issue, IssueKind, MIN_TARGET};
 pub use hey_core::{Entry, ParseError, Recording};
 pub use layout::{audit_layout, LayoutIssue, LayoutIssueKind};
@@ -256,14 +258,19 @@ impl<Msg: 'static> Harness<Msg> {
     /// `HEY_UPDATE_GOLDEN=1`, writes it instead.
     pub fn screenshot(&mut self, dir: impl AsRef<Path>, name: &str) {
         let fb = self.render();
-        let path = dir.as_ref().join(format!("{name}.png"));
-        if std::env::var_os("HEY_UPDATE_GOLDEN").is_some() || !path.exists() {
-            std::fs::create_dir_all(dir.as_ref()).unwrap();
-            fb.save_png(&path).unwrap();
-            return;
-        }
-        let want = Framebuffer::decode_png(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!((want.width, want.height), (fb.width, fb.height), "{name}: size");
-        assert!(want.data == fb.data, "{name}: frame differs from the reference (HEY_UPDATE_GOLDEN=1 to update)");
+        compare_golden(&fb, dir.as_ref(), name);
     }
+}
+
+/// Compares `fb` with `<dir>/<name>.png`; writes the file when it is missing or `HEY_UPDATE_GOLDEN` is set.
+pub(crate) fn compare_golden(fb: &Framebuffer, dir: &Path, name: &str) {
+    let path = dir.join(format!("{name}.png"));
+    if std::env::var_os("HEY_UPDATE_GOLDEN").is_some() || !path.exists() {
+        std::fs::create_dir_all(dir).unwrap();
+        fb.save_png(&path).unwrap();
+        return;
+    }
+    let want = Framebuffer::decode_png(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!((want.width, want.height), (fb.width, fb.height), "{name}: size");
+    assert!(want.data == fb.data, "{name}: frame differs from the reference (HEY_UPDATE_GOLDEN=1 to update)");
 }
