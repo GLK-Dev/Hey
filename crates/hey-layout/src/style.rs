@@ -29,6 +29,24 @@ pub enum Justify {
     SpaceEvenly,
 }
 
+/// Horizontal layout direction.
+///
+/// In `Rtl` a node is laid out as in `Ltr` and then mirrored inside its parent: rows run right to left,
+/// `Align::Start` in a column or stack means the right edge, and the left/right insets of `padding`
+/// and `margin` act as start/end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Direction {
+    #[default]
+    Ltr,
+    Rtl,
+}
+
+impl Direction {
+    pub fn is_rtl(self) -> bool {
+        self == Direction::Rtl
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Dim {
     #[default]
@@ -71,6 +89,8 @@ pub struct Style {
     pub popup: bool,
     pub scroll_x: bool,
     pub scroll_y: bool,
+    /// Direction of this subtree; `None` inherits from the parent (the root inherits the tree direction).
+    pub direction: Option<Direction>,
 }
 
 impl Style {
@@ -96,6 +116,7 @@ impl Style {
             popup: false,
             scroll_x: false,
             scroll_y: false,
+            direction: None,
         }
     }
     pub fn row() -> Self {
@@ -196,6 +217,12 @@ impl Style {
         self.scroll_x = x;
         self.scroll_y = y;
         self.clip = true;
+        self
+    }
+    /// Fixes the direction of this subtree regardless of the tree direction (e.g. a media control bar
+    /// or a phone number field that stays left-to-right in an RTL locale).
+    pub fn direction(mut self, d: Direction) -> Self {
+        self.direction = Some(d);
         self
     }
 }

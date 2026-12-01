@@ -3,6 +3,7 @@
 //! Accessibility lints over an [`A11yTree`]: structural checks that need no screen reader.
 
 use hey_core::Rect;
+use hey_layout::Direction;
 use hey_widgets::{A11yNode, A11yTree, Role};
 use std::collections::HashMap;
 use std::fmt;
@@ -67,9 +68,15 @@ fn interactive(role: Role) -> bool {
 /// children that hold a Tab stop must read top to bottom, then left to right, in tree order
 /// (the order `Tab` follows). So a two-column form whose columns are filled one after the other
 /// passes, while a row whose second child is laid out to the left of the first does not. The
-/// issue names the first Tab stop of the child that comes too late. Reading order is
-/// left-to-right only: layout is not mirrored for RTL locales yet.
+/// issue names the first Tab stop of the child that comes too late. Lines read left to right;
+/// use [`audit_tree_in`] for right-to-left UIs.
 pub fn audit_tree(tree: &A11yTree) -> Vec<Issue> {
+    audit_tree_in(tree, Direction::Ltr)
+}
+
+/// [`audit_tree`] with the reading direction of the UI: in [`Direction::Rtl`] siblings on the same
+/// line must read right to left in tree order, which is what a mirrored layout produces.
+pub fn audit_tree_in(tree: &A11yTree, dir: Direction) -> Vec<Issue> {
     let mut out = Vec::new();
     for n in tree.nodes.iter().filter(|n| interactive(n.a11y.role) && !n.disabled) {
         let mut push = |kind| out.push(issue(kind, n));
@@ -83,7 +90,7 @@ pub fn audit_tree(tree: &A11yTree) -> Vec<Issue> {
             push(IssueKind::NotFocusable);
         }
     }
-    focus_order(tree, &mut out);
+    focus_order(tree, dir == Direction::Rtl, &mut out);
     out
 }
 
@@ -92,7 +99,7 @@ fn tab_stop(n: &A11yNode) -> bool {
     n.focusable && !n.disabled
 }
 
-fn focus_order(tree: &A11yTree, out: &mut Vec<Issue>) {
+fn focus_order(tree: &A11yTree, rtl: bool, out: &mut Vec<Issue>) {
     let index: HashMap<u64, usize> = tree.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     // First Tab stop of every subtree. Nodes are in preorder, so a reverse pass sees children before their parent.
     let mut first: Vec<Option<usize>> = vec![None; tree.nodes.len()];
@@ -107,7 +114,7 @@ fn focus_order(tree: &A11yTree, out: &mut Vec<Issue>) {
             if r.w <= 0.0 || r.h <= 0.0 {
                 continue;
             }
-            if prev.is_some_and(|p| reads_before(r, p)) {
+            if prev.is_some_and(|p| reads_before(r, p, rtl)) {
                 out.push(issue(IssueKind::FocusOrder, &tree.nodes[stop]));
             }
             prev = Some(r);
@@ -115,12 +122,14 @@ fn focus_order(tree: &A11yTree, out: &mut Vec<Issue>) {
     }
 }
 
-/// Whether `b` reads before `a`: entirely above it, or on the same line and entirely to its left.
-fn reads_before(b: Rect, a: Rect) -> bool {
+/// Whether `b` reads before `a`: entirely above it, or on the same line and entirely to its left
+/// (to its right when `rtl`).
+fn reads_before(b: Rect, a: Rect, rtl: bool) -> bool {
     const EPS: f32 = 0.5;
     let above = b.y + b.h <= a.y + EPS;
     let same_line = b.y < a.y + a.h - EPS && a.y < b.y + b.h - EPS;
-    above || (same_line && b.x + b.w <= a.x + EPS)
+    let earlier = if rtl { a.x + a.w <= b.x + EPS } else { b.x + b.w <= a.x + EPS };
+    above || (same_line && earlier)
 }
 
 fn issue(kind: IssueKind, n: &A11yNode) -> Issue {
@@ -145,8 +154,30 @@ mod tests {
     }
 
     fn order_issues(nodes: Vec<A11yNode>) -> Vec<u64> {
+        order_issues_in(nodes, Direction::Ltr)
+    }
+
+    fn order_issues_in(nodes: Vec<A11yNode>, dir: Direction) -> Vec<u64> {
         let tree = A11yTree { root: nodes[0].id, nodes, focus: None };
-        audit_tree(&tree).into_iter().filter(|i| i.kind == IssueKind::FocusOrder).map(|i| i.node).collect()
+        audit_tree_in(&tree, dir).into_iter().filter(|i| i.kind == IssueKind::FocusOrder).map(|i| i.node).collect()
+    }
+
+    #[test]
+    fn rtl_rows_read_right_to_left() {
+        // 2 is right of 3 on the same line: correct in RTL, out of order in LTR.
+        let row = || {
+            vec![
+                node(1, (0.0, 0.0, 400.0, 40.0), false, &[2, 3]),
+                node(2, (200.0, 0.0, 100.0, 40.0), true, &[]),
+                node(3, (0.0, 0.0, 100.0, 40.0), true, &[]),
+            ]
+        };
+        assert!(order_issues_in(row(), Direction::Rtl).is_empty());
+        assert_eq!(order_issues_in(row(), Direction::Ltr), [3]);
+        let mut ltr_row = row();
+        ltr_row[1].rect.x = 0.0;
+        ltr_row[2].rect.x = 200.0;
+        assert_eq!(order_issues_in(ltr_row, Direction::Rtl), [3]);
     }
 
     #[test]

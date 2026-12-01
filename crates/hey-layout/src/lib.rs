@@ -6,5 +6,5 @@
 mod style;
 mod tree;
 
-pub use style::{Align, Axis, Dim, Justify, Kind, Style};
+pub use style::{Align, Axis, Dim, Direction, Justify, Kind, Style};
 pub use tree::LayoutTree;

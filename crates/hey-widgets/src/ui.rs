@@ -4,7 +4,7 @@ use crate::a11y::{A11y, A11yAction, A11yNode, A11yTree};
 use crate::scrollbar::{self, Bar};
 use hey_core::{Callback, Key, Modifiers, MouseButton, MsgSink, NodeId, Point, Rect, Size, UiEvent};
 use hey_draw::{Border, DisplayList, DrawCmd};
-use hey_layout::{LayoutTree, Style};
+use hey_layout::{Direction, LayoutTree, Style};
 use hey_motion::{Motion, Scroller};
 use hey_style::{Theme, Transition, WidgetState};
 use hey_text::{FontId, Fonts};
@@ -25,6 +25,26 @@ pub struct Env {
     pub font_px: f32,
     /// SVG icon sources and their rasterizations (see `Icon`).
     pub icons: RefCell<hey_icons::IconHost>,
+    /// UI direction (see [`Ui::set_direction`]): wrapped text aligns to the right in `Rtl` and
+    /// controls that draw their parts by hand (check boxes, switches, sliders) mirror them.
+    pub direction: Direction,
+}
+
+impl Env {
+    /// True if the UI runs right to left.
+    pub fn rtl(&self) -> bool {
+        self.direction.is_rtl()
+    }
+
+    /// Mirrors `r` horizontally inside `within` when the UI is right to left; unchanged otherwise.
+    /// Widgets lay out their parts left to right and pass each part through this.
+    pub fn flip(&self, r: Rect, within: Rect) -> Rect {
+        if self.rtl() {
+            Rect::new(within.x + within.x + within.w - r.x - r.w, r.y, r.w, r.h)
+        } else {
+            r
+        }
+    }
 }
 
 /// Widget behavior. State (hover/pressed/focus/disabled) is kept by `Ui`.
@@ -223,7 +243,7 @@ impl<Msg: 'static> Ui<Msg> {
         let font_px = theme.font_px();
         Ui {
             tree: LayoutTree::new(Style::column()),
-            env: Rc::new(Env { theme, fonts, chain, font_px, icons: RefCell::default() }),
+            env: Rc::new(Env { theme, fonts, chain, font_px, icons: RefCell::default(), direction: Direction::Ltr }),
             sink,
             nodes: HashMap::new(),
             keys: HashMap::new(),
@@ -258,11 +278,37 @@ impl<Msg: 'static> Ui<Msg> {
         if font_px != self.env.font_px || theme.scale() != self.env.theme.scale() {
             self.theme_gen += 1;
         }
-        let icons = self.env.icons.take();
-        self.env =
-            Rc::new(Env { theme, fonts: self.env.fonts.clone(), chain: self.env.chain.clone(), font_px, icons: RefCell::new(icons) });
+        self.rebuild_env(theme, font_px, self.env.direction);
         // Sizes depend on the theme (density, text scale): measure again.
         self.tree.invalidate();
+    }
+
+    fn rebuild_env(&mut self, theme: Theme, font_px: f32, direction: Direction) {
+        let icons = self.env.icons.take();
+        self.env = Rc::new(Env {
+            theme,
+            fonts: self.env.fonts.clone(),
+            chain: self.env.chain.clone(),
+            font_px,
+            icons: RefCell::new(icons),
+            direction,
+        });
+    }
+
+    /// Sets the UI direction. In [`Direction::Rtl`] every container is mirrored (rows run right to
+    /// left, `Align::Start` and the left padding/margin mean the right side), wrapped text aligns to
+    /// the right and the built-in controls mirror their parts. A subtree can keep its own direction
+    /// with [`Style::direction`]. Map the locale with `hey_i18n::Localizer::direction()`.
+    pub fn set_direction(&mut self, direction: Direction) {
+        if direction != self.env.direction {
+            self.rebuild_env(self.env.theme.clone(), self.env.font_px, direction);
+            self.tree.set_direction(direction);
+        }
+    }
+
+    /// Current UI direction (see [`Ui::set_direction`]).
+    pub fn direction(&self) -> Direction {
+        self.env.direction
     }
 
     /// Handle for opening overlays from widgets.
@@ -1061,10 +1107,11 @@ impl<Msg: 'static> Ui<Msg> {
         let view = rect.deflate(st.padding);
         let (scroll, max) = (self.tree.scroll(id), self.tree.max_scroll(id));
         let scale = self.env.theme.density.scale();
+        let rtl = self.tree.direction_of(id).is_rtl();
         [(st.scroll_y, true), (st.scroll_x, false)]
             .into_iter()
             .filter(|&(on, _)| on)
-            .filter_map(|(_, vertical)| scrollbar::bar(rect, view, scroll, max, vertical, scale))
+            .filter_map(|(_, vertical)| scrollbar::bar(rect, view, scroll, max, vertical, rtl, scale))
             .collect()
     }
 

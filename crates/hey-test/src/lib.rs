@@ -17,7 +17,7 @@ mod audit;
 mod layout;
 
 pub use app::TestApp;
-pub use audit::{audit_tree, Issue, IssueKind, MIN_TARGET};
+pub use audit::{audit_tree, audit_tree_in, Issue, IssueKind, MIN_TARGET};
 pub use hey_core::{Entry, ParseError, Recording};
 pub use layout::{audit_layout, LayoutIssue, LayoutIssueKind};
 
@@ -46,6 +46,7 @@ impl std::error::Error for ReplayMismatch {}
 
 use hey_core::{Color, Modifiers, MouseButton, MsgSink, NodeId, Point, Size, UiEvent};
 use hey_draw::{UiRenderer, Viewport};
+use hey_layout::Direction;
 use hey_render_cpu::{CpuRenderer, Framebuffer};
 use hey_style::Theme;
 use hey_text::Fonts;
@@ -87,11 +88,11 @@ impl<Msg: 'static> Harness<Msg> {
     }
 
     /// Accessibility lints over the current tree: unnamed, undersized or keyboard-unreachable controls,
-    /// and Tab order that disagrees with left-to-right reading order (see [`audit_tree`]).
+    /// and Tab order that disagrees with reading order in the UI's direction (see [`audit_tree_in`]).
     /// An empty list means the UI passes; use `assert!(h.audit().is_empty(), ...)` in tests.
     pub fn audit(&mut self) -> Vec<Issue> {
         self.frame();
-        audit_tree(&self.ui.a11y_tree())
+        audit_tree_in(&self.ui.a11y_tree(), self.ui.direction())
     }
 
     /// Layout lints over the current tree: clipped children and overlapping siblings.
@@ -112,6 +113,20 @@ impl<Msg: 'static> Harness<Msg> {
             check(self);
         }
         self.ui.set_theme(base);
+        self.frame();
+    }
+
+    /// Run `check` once per layout direction (e.g. `[Direction::Ltr, Direction::Rtl]`) with a fresh
+    /// frame laid out. The original direction is restored afterwards. Nest it inside
+    /// [`text_scale_matrix`](Self::text_scale_matrix) to cover scale x direction.
+    pub fn direction_matrix(&mut self, dirs: &[Direction], mut check: impl FnMut(&mut Self)) {
+        let base = self.ui.direction();
+        for &d in dirs {
+            self.ui.set_direction(d);
+            self.frame();
+            check(self);
+        }
+        self.ui.set_direction(base);
         self.frame();
     }
 

@@ -1,4 +1,4 @@
-use crate::style::{Align, Axis, Dim, Justify, Kind, Style};
+use crate::style::{Align, Axis, Dim, Direction, Justify, Kind, Style};
 use hey_core::{NodeId, Point, Rect, Size, Tree};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,6 +21,7 @@ pub struct LayoutTree {
     cache: RefCell<HashMap<(NodeId, Option<u32>), Size>>,
     dirty: bool,
     viewport: Option<Size>,
+    direction: Direction,
 }
 
 fn clamp(v: f32, min: f32, max: f32) -> f32 {
@@ -30,6 +31,14 @@ fn clamp(v: f32, min: f32, max: f32) -> f32 {
 fn snap(x: f32, y: f32, w: f32, h: f32) -> Rect {
     let (x0, y0) = (x.round(), y.round());
     Rect::new(x0, y0, (x + w).round() - x0, (y + h).round() - y0)
+}
+
+/// Mirrors `r` horizontally inside `within` when `rtl`. Both are pixel-snapped, so the result is too.
+fn mirror(r: Rect, within: Rect, rtl: bool) -> Rect {
+    if !rtl {
+        return r;
+    }
+    Rect::new(within.x + within.x + within.w - r.x - r.w, r.y, r.w, r.h)
 }
 
 fn offset(a: Align, free: f32) -> f32 {
@@ -46,7 +55,7 @@ impl LayoutTree {
         let root = tree
             .add(Node { style: root, measure: None, rect: Rect::default(), scroll: Point::default(), content: Size::default() }, None)
             .expect("root");
-        Self { tree, root, cache: RefCell::new(HashMap::new()), dirty: true, viewport: None }
+        Self { tree, root, cache: RefCell::new(HashMap::new()), dirty: true, viewport: None, direction: Direction::Ltr }
     }
 
     pub fn root(&self) -> NodeId {
@@ -184,13 +193,38 @@ impl LayoutTree {
         self.tree.parent(id)
     }
 
+    /// Direction of the whole tree (normally from the active locale). Nodes with `Style::direction`
+    /// override it for their subtree.
+    pub fn set_direction(&mut self, d: Direction) {
+        if self.direction != d {
+            self.direction = d;
+            self.dirty = true;
+        }
+    }
+
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// Effective direction of a node: its own `Style::direction`, else the nearest ancestor's, else the tree's.
+    pub fn direction_of(&self, id: NodeId) -> Direction {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            if let Some(d) = self.tree.get(c).and_then(|n| n.style.direction) {
+                return d;
+            }
+            cur = self.tree.parent(c);
+        }
+        self.direction
+    }
+
     pub fn compute(&mut self, viewport: Size) {
         if !self.dirty && self.viewport == Some(viewport) {
             return;
         }
         self.cache.borrow_mut().clear();
         let r = Rect::new(0.0, 0.0, viewport.w.round(), viewport.h.round());
-        self.arrange(self.root, r);
+        self.arrange(self.root, r, self.direction);
         self.cache.borrow_mut().clear();
         self.dirty = false;
         self.viewport = Some(viewport);
@@ -280,9 +314,13 @@ impl LayoutTree {
         }
     }
 
-    fn arrange(&mut self, id: NodeId, rect: Rect) {
+    /// Lays out the children of `id` inside `rect`. `dir` is the inherited direction; children are
+    /// placed left to right and, in RTL, mirrored inside `rect` before their own subtrees are arranged.
+    fn arrange(&mut self, id: NodeId, rect: Rect, dir: Direction) {
         self.set_rect(id, rect);
         let st = self.tree.get(id).unwrap().style;
+        let dir = st.direction.unwrap_or(dir);
+        let rtl = dir.is_rtl();
         for c in self.tree.children(id).to_vec() {
             if self.tree.get(c).is_some_and(|n| n.style.hidden) {
                 self.set_rect(c, Rect::default());
@@ -327,14 +365,14 @@ impl LayoutTree {
                     };
                     let h = clamp(h, cs.min.h, cs.max.h);
                     let (dx, dy) = (offset(al, aw - w), offset(al, ah - h));
-                    self.arrange(c, snap(inner.x + m.left + dx, inner.y + m.top + dy, w, h));
+                    self.arrange(c, mirror(snap(inner.x + m.left + dx, inner.y + m.top + dy, w, h), rect, rtl), dir);
                 }
             }
-            Kind::Flex(axis) => self.arrange_flex(&st, axis, inner, kids),
+            Kind::Flex(axis) => self.arrange_flex(&st, axis, inner, kids, rect, dir),
         }
     }
 
-    fn arrange_flex(&mut self, st: &Style, axis: Axis, inner: Rect, kids: Vec<NodeId>) {
+    fn arrange_flex(&mut self, st: &Style, axis: Axis, inner: Rect, kids: Vec<NodeId>, outer: Rect, dir: Direction) {
         struct K {
             id: NodeId,
             st: Style,
@@ -401,7 +439,7 @@ impl LayoutTree {
             pos += m_start;
             let r =
                 if row { snap(inner.x + pos, inner.y + coff, k.size, cross) } else { snap(inner.x + coff, inner.y + pos, cross, k.size) };
-            self.arrange(k.id, r);
+            self.arrange(k.id, mirror(r, outer, dir.is_rtl()), dir);
             pos += k.size + m_end + between;
         }
     }

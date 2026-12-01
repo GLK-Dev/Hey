@@ -14,6 +14,9 @@ pub(crate) fn text_style(env: &Env, width: Option<f32>, wrap: bool) -> TextStyle
     let mut st = TextStyle::new(env.chain.clone(), env.font_px);
     st.max_width = width;
     st.wrap = wrap;
+    if env.rtl() {
+        st.align = hey_text::Align::Right;
+    }
     st
 }
 

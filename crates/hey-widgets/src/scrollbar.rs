@@ -60,7 +60,8 @@ impl Bar {
 
 /// Scrollbar of a container. `view` is the visible content rectangle (the rect without padding),
 /// `scroll` and `max` are the current and maximum offsets. `None` when nothing overflows.
-pub(crate) fn bar(rect: Rect, view: Rect, scroll: Point, max: Point, vertical: bool, scale: f32) -> Option<Bar> {
+/// With `rtl` the vertical bar sits at the left edge.
+pub(crate) fn bar(rect: Rect, view: Rect, scroll: Point, max: Point, vertical: bool, rtl: bool, scale: f32) -> Option<Bar> {
     let (max, scroll, view_len) = if vertical { (max.y, scroll.y, view.h) } else { (max.x, scroll.x, view.w) };
     if max <= 0.0 {
         return None;
@@ -68,7 +69,8 @@ pub(crate) fn bar(rect: Rect, view: Rect, scroll: Point, max: Point, vertical: b
     let t = THICKNESS * scale;
     let m = MARGIN * scale;
     let track = if vertical {
-        Rect::new(rect.x + rect.w - t - m, rect.y + m, t, rect.h - 2.0 * m)
+        let x = if rtl { rect.x + m } else { rect.x + rect.w - t - m };
+        Rect::new(x, rect.y + m, t, rect.h - 2.0 * m)
     } else {
         Rect::new(rect.x + m, rect.y + rect.h - t - m, rect.w - 2.0 * m, t)
     };

@@ -87,6 +87,10 @@ fn audit_flags_tab_order_that_disagrees_with_reading_order() {
     Button::add(&mut h.ui, row, "Second", Variant::Primary, cb());
     let order = |h: &mut Harness<String>| h.audit().into_iter().filter(|i| i.kind == IssueKind::FocusOrder).collect::<Vec<_>>();
     assert!(order(&mut h).is_empty());
+    // Mirrored for RTL, the row reads right to left, and so does Tab.
+    h.ui.set_direction(hey_layout::Direction::Rtl);
+    assert!(order(&mut h).is_empty());
+    h.ui.set_direction(hey_layout::Direction::Ltr);
 
     // Tree (Tab) order puts the right-hand group first.
     let stack = h.ui.add_container(root, Style::stack().size(400.0, 48.0));
@@ -189,6 +193,7 @@ fn inspector_is_off_by_default_and_diffs_frames() {
 
 #[test]
 fn layout_matrix_over_text_scale_and_scripts() {
+    use hey_layout::Direction;
     use hey_style::Variant;
     use hey_test::LayoutIssueKind;
     use hey_widgets::{Button, Label};
@@ -202,10 +207,12 @@ fn layout_matrix_over_text_scale_and_scripts() {
         TextInput::add(&mut h.ui, root, "", 200.0, Callback::new(|s| s));
         let mut seen = 0;
         h.text_scale_matrix(&[100, 150, 200], |h| {
-            seen += 1;
-            let issues = h.audit_layout();
-            assert!(issues.iter().all(|i| i.kind != LayoutIssueKind::Overlap), "{text}: {issues:?}");
+            h.direction_matrix(&[Direction::Ltr, Direction::Rtl], |h| {
+                seen += 1;
+                let issues = h.audit_layout();
+                assert!(issues.iter().all(|i| i.kind != LayoutIssueKind::Overlap), "{text}: {issues:?}");
+            });
         });
-        assert_eq!(seen, 3);
+        assert_eq!(seen, 6);
     }
 }

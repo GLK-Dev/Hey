@@ -28,14 +28,16 @@ fn paint_label(env: &Env, rect: Rect, label: &str, icon_w: f32, state: WidgetSta
     }
     let color = if state.disabled() { env.theme.palette.text_disabled } else { env.theme.palette.text };
     let l = layout(&env.fonts, label, &text_style(env, None, false));
-    let origin = Point::new(rect.x + icon_w + env.theme.space(8.0), rect.y + (rect.h - l.height) / 2.0);
+    let at = Rect::new(rect.x + icon_w + env.theme.space(8.0), rect.y + (rect.h - l.height) / 2.0, l.width, l.height);
+    let at = env.flip(at, rect);
+    let origin = Point::new(at.x, at.y);
     for run in l.to_runs(origin, color) {
         out.push(DrawCmd::Text(run));
     }
 }
 
 fn icon_rect(env: &Env, rect: Rect, w: f32) -> Rect {
-    Rect::new(rect.x, rect.y + (rect.h - box_size(env)) / 2.0, w, box_size(env))
+    env.flip(Rect::new(rect.x, rect.y + (rect.h - box_size(env)) / 2.0, w, box_size(env)), rect)
 }
 
 fn frame(env: &Env, r: Rect, on: bool, state: WidgetState, out: &mut DisplayList) {
@@ -141,7 +143,7 @@ impl<Msg: 'static> Widget<Msg> for Toggle<Msg> {
         let p = &env.theme.palette;
         let knob = if self.on { p.document } else { p.text };
         out.push(DrawCmd::Rect {
-            rect: Rect::new(x, r.y + pad, k, k),
+            rect: env.flip(Rect::new(x, r.y + pad, k, k), r),
             fill: if state.disabled() { p.text_disabled } else { knob },
             border: None,
             chamfer: env.theme.chamfer_small(),
@@ -220,6 +222,8 @@ pub struct Slider<Msg> {
     max: f32,
     value: f32,
     on_change: Callback<Msg, f32>,
+    /// Direction seen at the last paint: arrow keys follow the visual direction.
+    rtl: Cell<bool>,
 }
 
 impl<Msg: 'static> Slider<Msg> {
@@ -227,7 +231,7 @@ impl<Msg: 'static> Slider<Msg> {
         let env = ui.env.clone();
         let h = (env.font_px * 1.6).round();
         let width = env.theme.space(width);
-        let w = Slider { min, max, value: value.clamp(min, max), on_change };
+        let w = Slider { min, max, value: value.clamp(min, max), on_change, rtl: Cell::new(false) };
         ui.add_widget(parent, Style::leaf(), w, move |_| Size::new(width, h))
     }
 
@@ -246,6 +250,7 @@ impl<Msg: 'static> Slider<Msg> {
     fn value_at_x(&self, env: &Env, rect: Rect, x: f32) -> f32 {
         let th = Self::thumb(env);
         let span = (rect.w - th).max(1.0);
+        let x = if env.rtl() { rect.x + rect.x + rect.w - x } else { x };
         let t = ((x - rect.x - th / 2.0) / span).clamp(0.0, 1.0);
         self.min + t * (self.max - self.min)
     }
@@ -265,12 +270,13 @@ impl<Msg: 'static> Widget<Msg> for Slider<Msg> {
         let tx = rect.x + t * (rect.w - th);
         let (ty, tk) = (rect.y + rect.h / 2.0 - 2.0, 4.0);
         out.push(DrawCmd::fill(Rect::new(rect.x, ty, rect.w, tk), p.line));
+        self.rtl.set(env.rtl());
         out.push(DrawCmd::fill(
-            Rect::new(rect.x, ty, tx - rect.x + th / 2.0, tk),
+            env.flip(Rect::new(rect.x, ty, tx - rect.x + th / 2.0, tk), rect),
             if state.disabled() { p.text_disabled } else { p.focus },
         ));
         out.push(DrawCmd::Rect {
-            rect: Rect::new(tx, rect.y + (rect.h - th) / 2.0, th, th),
+            rect: env.flip(Rect::new(tx, rect.y + (rect.h - th) / 2.0, th, th), rect),
             fill: if state.pressed() { p.focus } else { p.text },
             border: Some(Border { width: 1.0, color: if state.focused() { p.focus } else { p.line } }),
             chamfer: env.theme.chamfer_small(),
@@ -291,9 +297,13 @@ impl<Msg: 'static> Widget<Msg> for Slider<Msg> {
     }
     fn key(&mut self, code: &str, _mods: Modifiers, sink: &MsgSink<Msg>) -> bool {
         let step = (self.max - self.min) * 0.05;
+        // In RTL the slider grows to the left, so the left arrow increases it.
+        let (left, right) = if self.rtl.get() { (step, -step) } else { (-step, step) };
         let v = match code {
-            "ArrowLeft" | "ArrowDown" => self.value - step,
-            "ArrowRight" | "ArrowUp" => self.value + step,
+            "ArrowLeft" => self.value + left,
+            "ArrowRight" => self.value + right,
+            "ArrowDown" => self.value - step,
+            "ArrowUp" => self.value + step,
             "Home" => self.min,
             "End" => self.max,
             _ => return false,
@@ -329,7 +339,7 @@ impl<Msg: 'static> Widget<Msg> for ProgressBar {
         out.push(DrawCmd::fill(rect, p.line));
         if self.value > 0.0 {
             let c = if state.disabled() { p.text_disabled } else { p.focus };
-            out.push(DrawCmd::fill(Rect::new(rect.x, rect.y, rect.w * self.value, rect.h), c));
+            out.push(DrawCmd::fill(env.flip(Rect::new(rect.x, rect.y, rect.w * self.value, rect.h), rect), c));
         }
     }
 }
