@@ -46,7 +46,7 @@ pub trait Widget<Msg> {
     fn press(&mut self, _env: &Env, _rect: Rect, _pos: Point, _clicks: u32, _sink: &MsgSink<Msg>) {}
     /// Pointer motion with the button held (capture: delivered to the pressed widget even outside it).
     fn drag(&mut self, _env: &Env, _rect: Rect, _pos: Point, _sink: &MsgSink<Msg>) {}
-    /// Mouse wheel (`dy` < 0 is down, in physical px); `true` means handled.
+    /// Mouse wheel (`dy` < 0 is down, in logical px, see `UiEvent::Wheel`); `true` means handled.
     fn wheel(&mut self, _env: &Env, _rect: Rect, _dx: f32, _dy: f32) -> bool {
         false
     }
@@ -54,11 +54,12 @@ pub trait Widget<Msg> {
     fn key(&mut self, _code: &str, _mods: Modifiers, _sink: &MsgSink<Msg>) -> bool {
         false
     }
-    /// Printable text (keyboard/IME) on the focused widget; `true` means handled.
-    /// Pointer motion over an overlay (for row highlighting). `true` means a redraw is needed.
+    /// Pointer motion over the widget while no button is held (hover effects, overlay row
+    /// highlighting). `true` means a redraw is needed.
     fn pointer_move(&mut self, _env: &Env, _rect: Rect, _pos: Point) -> bool {
         false
     }
+    /// Printable text (keyboard/IME) on the focused widget; `true` means handled.
     fn text(&mut self, _text: &str, _sink: &MsgSink<Msg>) -> bool {
         false
     }
@@ -186,6 +187,12 @@ struct Fade {
 const MULTI_CLICK: Duration = Duration::from_millis(500);
 
 impl<Msg: 'static> Ui<Msg> {
+    /// The message queue the widgets emit into (a shared handle). Widgets that need to send
+    /// messages from methods without a sink (`wheel`, `preedit`) capture it when built.
+    pub fn sink(&self) -> MsgSink<Msg> {
+        self.sink.clone()
+    }
+
     pub fn new(theme: Theme, fonts: std::sync::Arc<Fonts>, chain: Vec<FontId>, sink: MsgSink<Msg>) -> Self {
         let font_px = theme.font_px();
         Ui {
@@ -650,9 +657,14 @@ impl<Msg: 'static> Ui<Msg> {
                     return self.drag_scrollbar(id, vertical, grab, *pos);
                 }
                 let a = self.set_hover(self.tree.hit_test(*pos));
-                let b = match self.pressed {
-                    Some(p) => self.with_widget(p, |w, env, rect, sink| w.drag(env, rect, *pos, sink)),
-                    None => false,
+                let b = match (self.pressed, self.hover) {
+                    (Some(p), _) => self.with_widget(p, |w, env, rect, sink| w.drag(env, rect, *pos, sink)),
+                    (None, Some(h)) => {
+                        let mut redraw = false;
+                        self.with_widget(h, |w, env, rect, _| redraw = w.pointer_move(env, rect, *pos));
+                        redraw
+                    }
+                    (None, None) => false,
                 };
                 a || b
             }

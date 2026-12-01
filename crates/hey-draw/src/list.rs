@@ -29,6 +29,35 @@ impl DisplayList {
         self.cmds.clear();
     }
 
+    /// Moves every command by `(dx, dy)`: places a list drawn in local coordinates at its origin.
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        let pt = |p: &mut hey_core::Point| *p = hey_core::Point::new(p.x + dx, p.y + dy);
+        for c in &mut self.cmds {
+            match c {
+                DrawCmd::Rect { rect: r, .. } | DrawCmd::Image { rect: r, .. } | DrawCmd::ClipPush(r) => *r = r.translate(dx, dy),
+                DrawCmd::Line { a, b, .. } => {
+                    pt(a);
+                    pt(b);
+                }
+                DrawCmd::Text(run) => {
+                    for g in &mut run.glyphs {
+                        g.x += dx;
+                        g.y += dy;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Appends a copy of every command of `other`.
+    pub fn append(&mut self, other: &DisplayList) {
+        self.cmds.extend_from_slice(&other.cmds);
+    }
+
     /// Multiplies every coordinate, size, radius and font size by `s` (logical to physical pixels).
     pub fn scale_by(&mut self, s: f32) {
         if s == 1.0 {
@@ -235,7 +264,7 @@ fn cmd_line(c: &DrawCmd) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hey_core::Color;
+    use hey_core::{Color, Point};
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::new(x, y, w, h)
@@ -277,5 +306,22 @@ mod tests {
         let (_, clip) = l.iter_clipped().next().unwrap();
         let clip = clip.unwrap();
         assert_eq!((clip.w, clip.h), (0.0, 0.0));
+    }
+
+    #[test]
+    fn translate_moves_positions_only() {
+        let c = Color::hex(0);
+        let mut l = DisplayList::new();
+        l.push(DrawCmd::ClipPush(r(0.0, 0.0, 10.0, 10.0)));
+        l.push(DrawCmd::fill(r(1.0, 2.0, 3.0, 4.0), c));
+        l.push(DrawCmd::Line { a: Point::new(0.0, 0.0), b: Point::new(5.0, 5.0), width: 2.0, color: c });
+        l.push(DrawCmd::ClipPop);
+        l.translate(10.0, 20.0);
+        let mut other = DisplayList::new();
+        other.append(&l);
+        assert_eq!(other.cmds()[0], DrawCmd::ClipPush(r(10.0, 20.0, 10.0, 10.0)));
+        assert_eq!(other.cmds()[1], DrawCmd::fill(r(11.0, 22.0, 3.0, 4.0), c));
+        assert_eq!(other.cmds()[2], DrawCmd::Line { a: Point::new(10.0, 20.0), b: Point::new(15.0, 25.0), width: 2.0, color: c });
+        assert_eq!(other.len(), 4);
     }
 }
