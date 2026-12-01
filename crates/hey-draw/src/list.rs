@@ -57,11 +57,19 @@ impl DisplayList {
 
     /// Moves every command by `(dx, dy)`: places a list drawn in local coordinates at its origin.
     pub fn translate(&mut self, dx: f32, dy: f32) {
-        if dx == 0.0 && dy == 0.0 {
+        self.translate_from(0, dx, dy);
+    }
+
+    /// Moves the commands from index `start` to the end by `(dx, dy)`, leaving earlier ones in place.
+    ///
+    /// Record `len()` before drawing a subtree, then call this to offset only that subtree
+    /// (used for layout morphing). A `start` past the end does nothing.
+    pub fn translate_from(&mut self, start: usize, dx: f32, dy: f32) {
+        if (dx == 0.0 && dy == 0.0) || start >= self.cmds.len() {
             return;
         }
         let pt = |p: &mut hey_core::Point| *p = hey_core::Point::new(p.x + dx, p.y + dy);
-        for c in &mut self.cmds {
+        for c in &mut self.cmds[start..] {
             match c {
                 DrawCmd::Rect { rect: r, .. } | DrawCmd::Image { rect: r, .. } | DrawCmd::ClipPush(r) => *r = r.translate(dx, dy),
                 DrawCmd::Material { rect: r, material, .. } => {
@@ -355,6 +363,23 @@ mod tests {
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::new(x, y, w, h)
+    }
+
+    #[test]
+    fn translate_from_moves_only_the_tail() {
+        let c = Color::hex(0xFFFFFF);
+        let mut l = DisplayList::new();
+        l.push(DrawCmd::fill(r(0.0, 0.0, 1.0, 1.0), c));
+        l.push(DrawCmd::fill(r(5.0, 5.0, 1.0, 1.0), c));
+        let head = l.cmds()[0].clone();
+        l.translate_from(1, 10.0, 20.0);
+        assert_eq!(l.cmds()[0], head);
+        let mut expected = DisplayList::new();
+        expected.push(DrawCmd::fill(r(15.0, 25.0, 1.0, 1.0), c));
+        assert_eq!(l.cmds()[1], expected.cmds()[0]);
+        let snapshot = l.clone();
+        l.translate_from(2, 3.0, 3.0);
+        assert_eq!(l.cmds(), snapshot.cmds(), "a start at the end moves nothing");
     }
 
     #[test]

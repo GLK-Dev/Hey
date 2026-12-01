@@ -1,0 +1,13 @@
+[package]
+name = "hey-motion"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+readme.workspace = true
+categories.workspace = true
+keywords.workspace = true
+repository.workspace = true
+description = "Physics-based motion for Hey: springs, inertia and rubber banding"
+
+[dependencies]
+hey-core = { path = "../hey-core", version = "0.1.0" }

@@ -245,11 +245,13 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 ### Фаза 12. Физический движок движения и «живая» типографика (`hey-motion`, `hey-text`)
 *Цель: тактильный, физически непрерывный отклик и бесконечная чёткость текста при любом масштабе.*
 
-- [ ] **Пружинная физика (`hey-motion`):**
+- [x] **Пружинная физика (`hey-motion`):**
   - Замена/расширение `Transition(ms)` на затухающие гармонические пружины (stiffness, damping, mass) с сохранением импульса при прерывании клика, драга или скролла.
   - Инерционный скролл с физическим трением и опциональными резиновыми границами.
-- [ ] **Shared-Element / Layout Morphing поверх MVU-арены:**
+  - Status: done (`Spring`, `Motion<T>`, `Decay`, `rubber_band`, `Scroller`; `Ui::set_smooth_scroll`). The shell does not feed touch drags or fling velocity into `Scroller` yet.
+- [~] **Shared-Element / Layout Morphing поверх MVU-арены:**
   - Автоматический плавный морфинг `Rect`, фаски `chamfer`, цвета и прозрачности при перемещении узла между контейнерами по общему `Key` в `Reconcile`.
+  - Status: position done (`View::morph`, also across parents); size, chamfer, colour and opacity are open.
 - [ ] **MSDF/SDF-глифы и вариативные шрифты (Variable Fonts) на GPU:**
   - Многоканальные SDF-глифы для бесконечного зума и плавных анимаций масштаба/поворота текста без перерастеризации атласа.
   - Поддержка осей вариативных шрифтов (`wght`, `wdth`, `opsz`, `slnt`) с привязкой к пружинной физике, ховеру, скорости скролла и ширине контейнера.

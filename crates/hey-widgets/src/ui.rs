@@ -2,14 +2,15 @@
 
 use crate::a11y::{A11y, A11yAction, A11yNode, A11yTree};
 use crate::scrollbar::{self, Bar};
-use hey_core::{Callback, Modifiers, MouseButton, MsgSink, NodeId, Point, Rect, Size, UiEvent};
+use hey_core::{Callback, Key, Modifiers, MouseButton, MsgSink, NodeId, Point, Rect, Size, UiEvent};
 use hey_draw::{Border, DisplayList, DrawCmd};
 use hey_layout::{LayoutTree, Style};
+use hey_motion::{Motion, Scroller};
 use hey_style::{Theme, Transition, WidgetState};
 use hey_text::{FontId, Fonts};
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -172,6 +173,14 @@ pub struct Ui<Msg> {
     shown: HashMap<NodeId, WidgetState>,
     /// Running state crossfades.
     fades: HashMap<NodeId, Fade>,
+    /// Animate wheel scrolling with a spring (see [`Ui::set_smooth_scroll`]).
+    smooth_scroll: bool,
+    /// Running smooth scrolls per container: horizontal and vertical axis.
+    scrolls: HashMap<NodeId, (Scroller, Scroller)>,
+    /// Nodes whose subtree glides to its new position when layout moves it (see [`crate::View::morph`]).
+    morph_nodes: HashSet<NodeId>,
+    /// Painted position of every morphing key, in content coordinates (scroll offsets removed).
+    morphs: HashMap<Key, Motion<Point>>,
     /// Display-list inspector; `None` (the default) costs nothing.
     inspector: Option<inspect::Inspector>,
     /// Dev status bar drawn over the frame (time-travel scrubber); `None` costs nothing.
@@ -231,6 +240,10 @@ impl<Msg: 'static> Ui<Msg> {
             theme_gen: 0,
             shown: HashMap::new(),
             fades: HashMap::new(),
+            smooth_scroll: false,
+            scrolls: HashMap::new(),
+            morph_nodes: HashSet::new(),
+            morphs: HashMap::new(),
             inspector: None,
             note: None,
             stats: FrameStats::default(),
@@ -591,6 +604,7 @@ impl<Msg: 'static> Ui<Msg> {
         for n in &all {
             self.nodes.remove(n);
             self.keys.remove(n);
+            self.morph_nodes.remove(n);
             if self.hover == Some(*n) {
                 self.hover = None;
             }
@@ -622,12 +636,89 @@ impl<Msg: 'static> Ui<Msg> {
             f.t.tick(dt_ms);
             f.t.is_running()
         });
-        !self.fades.is_empty()
+        let tree = &mut self.tree;
+        self.scrolls.retain(|&id, (x, y)| {
+            let running = x.tick(dt_ms) | y.tick(dt_ms);
+            tree.set_scroll(id, Point::new(x.pos(), y.pos()));
+            running
+        });
+        for m in self.morphs.values_mut() {
+            m.tick(dt_ms);
+        }
+        self.animating()
     }
 
-    /// True while a hover/press/focus crossfade is running.
+    /// True while a hover/press/focus crossfade, a smooth scroll or a layout morph is running.
     pub fn animating(&self) -> bool {
-        !self.fades.is_empty()
+        !self.fades.is_empty() || !self.scrolls.is_empty() || self.morphs.values().any(|m| !m.is_settled())
+    }
+
+    /// Turns layout morphing on or off for one node (what [`crate::View::morph`] sets during reconciliation).
+    /// The node must carry a key (be built from a [`crate::View`]); see `View::morph` for the limits.
+    pub fn set_morph(&mut self, id: NodeId, on: bool) {
+        if on {
+            self.morph_nodes.insert(id);
+        } else {
+            self.morph_nodes.remove(&id);
+        }
+    }
+
+    /// Position of a node in content coordinates: its layout origin with the scroll offsets of its ancestors
+    /// added back, so scrolling a container does not look like a layout move.
+    fn content_origin(&self, id: NodeId) -> Point {
+        let r = self.tree.rect(id);
+        let (mut x, mut y) = (r.x, r.y);
+        let mut p = self.tree.parent(id);
+        while let Some(a) = p {
+            let s = self.tree.scroll(a);
+            x += s.x;
+            y += s.y;
+            p = self.tree.parent(a);
+        }
+        Point::new(x, y)
+    }
+
+    /// Starts (or retargets) the morph of a keyed node and returns how far its subtree must be moved from
+    /// the layout position this frame. `None` when the node does not morph or its key was already painted.
+    fn morph_offset(&mut self, id: NodeId, seen: &mut HashSet<Key>) -> Option<(f32, f32)> {
+        if !self.morph_nodes.contains(&id) {
+            return None;
+        }
+        let key = self.keys.get(&id)?.0.clone();
+        if !seen.insert(key.clone()) {
+            return None;
+        }
+        let origin = self.content_origin(id);
+        let m = self.morphs.entry(key).or_insert_with(|| Motion::new(origin));
+        if self.env.theme.fast_ms <= 0.0 {
+            m.jump(origin);
+        } else {
+            m.set_target(origin);
+        }
+        let v = m.value();
+        Some((v.x - origin.x, v.y - origin.y))
+    }
+
+    /// Animates wheel scrolling with a spring instead of jumping (off by default).
+    /// Reduced motion (`Theme::fast_ms <= 0`) always scrolls immediately.
+    /// Drive it with [`Ui::tick`] while [`Ui::animating`] is true.
+    pub fn set_smooth_scroll(&mut self, on: bool) {
+        self.smooth_scroll = on;
+        if !on {
+            self.finish_scrolls();
+        }
+    }
+
+    /// True if wheel scrolling is animated (see [`Ui::set_smooth_scroll`]).
+    pub fn smooth_scroll(&self) -> bool {
+        self.smooth_scroll
+    }
+
+    /// Jumps every running smooth scroll to its target.
+    fn finish_scrolls(&mut self) {
+        for (id, (x, y)) in self.scrolls.drain() {
+            self.tree.set_scroll(id, Point::new(x.target(), y.target()));
+        }
     }
 
     /// Device pixels per logical pixel (1.0 by default).
@@ -857,12 +948,29 @@ impl<Msg: 'static> Ui<Msg> {
             self.tree.compute(viewport);
             self.stats.layout = start.elapsed();
         }
+        enum Step {
+            Enter(NodeId),
+            ClipLeave(NodeId),
+            MorphLeave { start: usize, dx: f32, dy: f32 },
+        }
         let mut out = DisplayList::new();
-        let mut stack = vec![(self.tree.root(), false)];
-        while let Some((id, leave)) = stack.pop() {
-            if leave {
-                self.paint_scroll_leave(id, &mut out);
-                continue;
+        let mut seen = HashSet::new();
+        let mut stack = vec![Step::Enter(self.tree.root())];
+        while let Some(step) = stack.pop() {
+            let id = match step {
+                Step::Enter(id) => id,
+                Step::ClipLeave(id) => {
+                    self.paint_scroll_leave(id, &mut out);
+                    continue;
+                }
+                Step::MorphLeave { start, dx, dy } => {
+                    out.translate_from(start, dx, dy);
+                    continue;
+                }
+            };
+            if let Some((dx, dy)) = self.morph_offset(id, &mut seen) {
+                // Pushed first so it pops last: the whole subtree, scrollbars included, is moved.
+                stack.push(Step::MorphLeave { start: out.len(), dx, dy });
             }
             let rect = self.tree.rect(id);
             if self.nodes.contains_key(&id) {
@@ -886,12 +994,15 @@ impl<Msg: 'static> Ui<Msg> {
             }
             if self.tree.style(id).is_some_and(|s| s.clip) {
                 out.push(DrawCmd::ClipPush(rect));
-                stack.push((id, true));
+                stack.push(Step::ClipLeave(id));
             }
-            stack.extend(self.tree.children(id).iter().rev().map(|&c| (c, false)));
+            stack.extend(self.tree.children(id).iter().rev().map(|&c| Step::Enter(c)));
         }
+        self.morphs.retain(|k, _| seen.contains(k));
         self.shown.retain(|id, _| self.nodes.contains_key(id));
         self.fades.retain(|id, _| self.nodes.contains_key(id));
+        let tree = &self.tree;
+        self.scrolls.retain(|&id, _| tree.style(id).is_some());
         self.queue.0.borrow_mut().viewport = viewport;
         self.apply_queue();
         let top = self.top_interactive();
@@ -959,11 +1070,12 @@ impl<Msg: 'static> Ui<Msg> {
 
     /// Wheel on a widget that did not handle it: scrolls the nearest scrollable ancestor.
     fn scroll_ancestors(&mut self, id: NodeId, dx: f32, dy: f32) -> bool {
+        let smooth = self.smooth_scroll && self.env.theme.fast_ms > 0.0;
         let mut cur = Some(id);
         while let Some(c) = cur {
             if let Some(st) = self.tree.style(c) {
                 let (sx, sy) = (st.scroll_x, st.scroll_y);
-                if (sy || sx) && self.tree.scroll_by(c, if sx { -dx } else { 0.0 }, if sy { -dy } else { 0.0 }) {
+                if (sy || sx) && self.scroll_one(c, smooth, if sx { -dx } else { 0.0 }, if sy { -dy } else { 0.0 }) {
                     return true;
                 }
             }
@@ -972,16 +1084,42 @@ impl<Msg: 'static> Ui<Msg> {
         false
     }
 
+    /// Scrolls one container, immediately or through its spring; true if the offset (or its target) changed.
+    fn scroll_one(&mut self, id: NodeId, smooth: bool, dx: f32, dy: f32) -> bool {
+        if !smooth {
+            self.stop_scroll(id);
+            return self.tree.scroll_by(id, dx, dy);
+        }
+        let (pos, max) = (self.tree.scroll(id), self.tree.max_scroll(id));
+        let (x, y) = self.scrolls.entry(id).or_insert_with(|| (Scroller::new(pos.x), Scroller::new(pos.y)));
+        x.set_bounds(0.0, max.x);
+        y.set_bounds(0.0, max.y);
+        let moved = (dx != 0.0 && x.scroll_by(dx)) | (dy != 0.0 && y.scroll_by(dy));
+        if !x.is_animating() && !y.is_animating() {
+            self.scrolls.remove(&id);
+        }
+        moved
+    }
+
+    /// Stops a smooth scroll of `id` where it is (scrollbar interaction or an immediate scroll takes over).
+    fn stop_scroll(&mut self, id: NodeId) {
+        if let Some((x, y)) = self.scrolls.remove(&id) {
+            self.tree.set_scroll(id, Point::new(x.pos(), y.pos()));
+        }
+    }
+
     /// Press on a scrollbar of `hit` or its ancestors: starts a thumb drag or pages along the track.
     fn press_scrollbar(&mut self, hit: Option<NodeId>, pos: Point) -> bool {
         let mut cur = hit;
         while let Some(c) = cur {
             for bar in self.scrollbars(c) {
                 if bar.thumb.contains(pos) {
+                    self.stop_scroll(c);
                     self.sb_drag = Some((c, bar.vertical, bar.grab(pos)));
                     return true;
                 }
                 if bar.track.contains(pos) {
+                    self.stop_scroll(c);
                     let dir = if bar.axis(pos) < bar.axis(Point::new(bar.thumb.x, bar.thumb.y)) { -1.0 } else { 1.0 };
                     let d = dir * bar.view;
                     if bar.vertical {

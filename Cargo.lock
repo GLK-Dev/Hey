@@ -1693,6 +1693,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hey-motion"
+version = "0.1.0"
+dependencies = [
+ "hey-core",
+]
+
+[[package]]
 name = "hey-render-cpu"
 version = "0.1.0"
 dependencies = [
@@ -1784,6 +1791,7 @@ dependencies = [
  "hey-draw",
  "hey-icons",
  "hey-layout",
+ "hey-motion",
  "hey-render-cpu",
  "hey-style",
  "hey-text",

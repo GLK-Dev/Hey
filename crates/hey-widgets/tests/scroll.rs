@@ -94,3 +94,81 @@ fn track_click_pages() {
     ui.event(&UiEvent::PointerUp { pos: below, button: MouseButton::Left });
     assert!(ui.tree.scroll(sv).y > 0.0);
 }
+
+/// Ticks the UI at 60 Hz until nothing animates; returns the number of frames.
+fn settle(ui: &mut Ui<()>) -> usize {
+    let mut frames = 0;
+    while ui.animating() {
+        ui.tick(16.0);
+        frames += 1;
+        assert!(frames < 600, "animation did not settle");
+    }
+    frames
+}
+
+#[test]
+fn smooth_scroll_glides_to_the_exact_target() {
+    let (mut ui, sv) = setup();
+    assert!(!ui.smooth_scroll(), "smooth scrolling is opt-in");
+    ui.set_smooth_scroll(true);
+    assert!(wheel(&mut ui, -30.0));
+    // Nothing moves before the first tick.
+    assert_eq!(ui.tree.scroll(sv).y, 0.0);
+    assert!(ui.animating());
+    ui.tick(16.0);
+    let mid = ui.tree.scroll(sv).y;
+    assert!(mid > 0.0 && mid < 30.0, "mid-flight offset {mid}");
+    // A second notch adds to the target, not to the current offset.
+    assert!(wheel(&mut ui, -30.0));
+    assert!(settle(&mut ui) > 1);
+    assert_eq!(ui.tree.scroll(sv).y, 60.0);
+    // Past the end: the target clamps to the maximum.
+    assert!(wheel(&mut ui, -100_000.0));
+    settle(&mut ui);
+    assert_eq!(ui.tree.scroll(sv).y, ui.tree.max_scroll(sv).y);
+}
+
+#[test]
+fn smooth_scroll_is_deterministic() {
+    let run = || {
+        let (mut ui, sv) = setup();
+        ui.set_smooth_scroll(true);
+        wheel(&mut ui, -45.0);
+        (0..5)
+            .map(|_| {
+                ui.tick(16.0);
+                ui.tree.scroll(sv).y.to_bits()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn smooth_scroll_respects_reduced_motion_and_thumb_drags() {
+    let (mut ui, sv) = setup();
+    ui.set_smooth_scroll(true);
+    let mut theme = Theme::dark();
+    theme.fast_ms = 0.0;
+    ui.set_theme(theme);
+    ui.paint(VIEW);
+    assert!(wheel(&mut ui, -30.0));
+    assert_eq!(ui.tree.scroll(sv).y, 30.0, "reduced motion scrolls immediately");
+    assert!(!ui.animating());
+
+    let (mut ui, sv) = setup();
+    ui.set_smooth_scroll(true);
+    wheel(&mut ui, -30.0);
+    ui.tick(16.0);
+    // Grabbing the thumb stops the glide where it is.
+    let r = ui.tree.rect(sv);
+    let at = ui.tree.scroll(sv).y;
+    ui.event(&UiEvent::PointerDown { pos: Point::new(r.x + r.w - 6.0, r.y + 6.0), button: MouseButton::Left });
+    assert_eq!(ui.tree.scroll(sv).y, at);
+    assert!(!ui.animating());
+    // Turning smooth scrolling off finishes any glide at its target.
+    wheel(&mut ui, -20.0);
+    ui.set_smooth_scroll(false);
+    assert!(!ui.animating());
+    assert_eq!(ui.tree.scroll(sv).y, at + 20.0);
+}

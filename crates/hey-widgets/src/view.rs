@@ -21,6 +21,7 @@ enum Kind<Msg> {
 pub struct View<Msg> {
     key: Key,
     kind: Kind<Msg>,
+    morph: bool,
 }
 
 /// Container marker in `Ui::keys` (a leaf hash is always odd).
@@ -32,11 +33,24 @@ impl<Msg: 'static> View<Msg> {
     pub fn leaf(key: impl Into<Key>, props: impl Hash, build: impl FnOnce(&mut Ui<Msg>, NodeId) -> NodeId + 'static) -> Self {
         let mut h = DefaultHasher::new();
         props.hash(&mut h);
-        View { key: key.into(), kind: Kind::Leaf { hash: h.finish() | 1, build: Box::new(build) } }
+        View { key: key.into(), kind: Kind::Leaf { hash: h.finish() | 1, build: Box::new(build) }, morph: false }
     }
 
     pub fn container(key: impl Into<Key>, style: Style, children: Vec<View<Msg>>) -> Self {
-        View { key: key.into(), kind: Kind::Container { style, children } }
+        View { key: key.into(), kind: Kind::Container { style, children }, morph: false }
+    }
+
+    /// Glides this node (with its subtree) from where it was painted last frame to its new layout position
+    /// with a spring, instead of jumping: reordering a list, inserting a row above it, or moving the key to
+    /// another parent (shared-element transition). Drive it with [`Ui::tick`] while [`Ui::animating`].
+    ///
+    /// Limits: only the position animates (not the size); hit-testing uses the new layout position at once;
+    /// keys must be unique across the whole tree (a duplicate key is painted without morphing); mark only the
+    /// outermost node, since a morphing node inside another one adds both offsets; the clip of an ancestor
+    /// still applies. Reduced motion (`Theme::fast_ms <= 0`) moves immediately.
+    pub fn morph(mut self) -> Self {
+        self.morph = true;
+        self
     }
 }
 
@@ -57,6 +71,7 @@ impl<Msg: 'static> Ui<Msg> {
         }
 
         for v in views {
+            let morph = v.morph;
             let found = pool.remove(&v.key).map(|id| (id, self.keys[&id].1));
             let id = match v.kind {
                 Kind::Leaf { hash, build } => {
@@ -105,6 +120,7 @@ impl<Msg: 'static> Ui<Msg> {
                     id
                 }
             };
+            self.set_morph(id, morph);
             order.push(id);
         }
 
