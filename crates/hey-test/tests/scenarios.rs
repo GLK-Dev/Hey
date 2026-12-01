@@ -71,6 +71,35 @@ fn audit_passes_for_named_controls_and_flags_unnamed_ones() {
     assert!(issues.iter().any(|i| i.kind == IssueKind::Unnamed && i.label.is_empty()));
 }
 
+#[test]
+fn audit_flags_tab_order_that_disagrees_with_reading_order() {
+    use hey_core::Insets;
+    use hey_layout::Style;
+    use hey_style::Variant;
+    use hey_test::IssueKind;
+    use hey_widgets::Button;
+
+    let cb = || Callback::new(|_| String::new());
+    let mut h = Harness::<String>::new(400.0, 200.0);
+    let root = h.ui.root();
+    let row = h.ui.add_container(root, Style::row().gap(8.0));
+    Button::add(&mut h.ui, row, "First", Variant::Primary, cb());
+    Button::add(&mut h.ui, row, "Second", Variant::Primary, cb());
+    let order = |h: &mut Harness<String>| h.audit().into_iter().filter(|i| i.kind == IssueKind::FocusOrder).collect::<Vec<_>>();
+    assert!(order(&mut h).is_empty());
+
+    // Tree (Tab) order puts the right-hand group first.
+    let stack = h.ui.add_container(root, Style::stack().size(400.0, 48.0));
+    let right = h.ui.add_container(stack, Style::row().size(120.0, 48.0).margin(Insets { left: 240.0, top: 0.0, right: 0.0, bottom: 0.0 }));
+    Button::add(&mut h.ui, right, "Later", Variant::Primary, cb());
+    let left = h.ui.add_container(stack, Style::row().size(120.0, 48.0));
+    Button::add(&mut h.ui, left, "Earlier", Variant::Primary, cb());
+    let issues = order(&mut h);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].label, "Earlier");
+    assert!(issues[0].to_string().contains("out of reading order"));
+}
+
 fn input_harness() -> Harness<String> {
     let mut h = Harness::<String>::new(320.0, 80.0);
     let root = h.ui.root();

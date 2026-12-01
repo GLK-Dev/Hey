@@ -86,7 +86,8 @@ impl<Msg: 'static> Harness<Msg> {
         self.frame();
     }
 
-    /// Accessibility lints over the current tree: unnamed, undersized or keyboard-unreachable controls.
+    /// Accessibility lints over the current tree: unnamed, undersized or keyboard-unreachable controls,
+    /// and Tab order that disagrees with left-to-right reading order (see [`audit_tree`]).
     /// An empty list means the UI passes; use `assert!(h.audit().is_empty(), ...)` in tests.
     pub fn audit(&mut self) -> Vec<Issue> {
         self.frame();

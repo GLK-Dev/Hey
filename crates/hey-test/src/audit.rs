@@ -2,7 +2,9 @@
 
 //! Accessibility lints over an [`A11yTree`]: structural checks that need no screen reader.
 
+use hey_core::Rect;
 use hey_widgets::{A11yNode, A11yTree, Role};
+use std::collections::HashMap;
 use std::fmt;
 
 /// Minimum interactive target size in logical pixels (WCAG 2.2 AA, 2.5.8).
@@ -18,6 +20,9 @@ pub enum IssueKind {
     SmallTarget,
     /// An interactive control cannot be reached by keyboard focus.
     NotFocusable,
+    /// Tab reaches this control's group after a sibling group that reads later: the sibling
+    /// sits below it, or on the same line to its right (left-to-right reading order).
+    FocusOrder,
 }
 
 /// One finding, tied to a node.
@@ -36,6 +41,7 @@ impl fmt::Display for Issue {
             IssueKind::Unnamed => "has no accessible name",
             IssueKind::SmallTarget => "is smaller than 24x24 logical px",
             IssueKind::NotFocusable => "cannot be reached by keyboard",
+            IssueKind::FocusOrder => "is reached by Tab out of reading order",
         };
         write!(f, "{:?} \"{}\" (node {}) {what}", self.role, self.label, self.node)
     }
@@ -56,6 +62,13 @@ fn interactive(role: Role) -> bool {
 }
 
 /// Runs every lint on a tree in logical pixels (layout units). Disabled controls are skipped: they take no input.
+///
+/// The focus-order lint compares siblings, not the whole page: within each container, the
+/// children that hold a Tab stop must read top to bottom, then left to right, in tree order
+/// (the order `Tab` follows). So a two-column form whose columns are filled one after the other
+/// passes, while a row whose second child is laid out to the left of the first does not. The
+/// issue names the first Tab stop of the child that comes too late. Reading order is
+/// left-to-right only: layout is not mirrored for RTL locales yet.
 pub fn audit_tree(tree: &A11yTree) -> Vec<Issue> {
     let mut out = Vec::new();
     for n in tree.nodes.iter().filter(|n| interactive(n.a11y.role) && !n.disabled) {
@@ -70,9 +83,114 @@ pub fn audit_tree(tree: &A11yTree) -> Vec<Issue> {
             push(IssueKind::NotFocusable);
         }
     }
+    focus_order(tree, &mut out);
     out
+}
+
+/// A widget that `Tab` stops on.
+fn tab_stop(n: &A11yNode) -> bool {
+    n.focusable && !n.disabled
+}
+
+fn focus_order(tree: &A11yTree, out: &mut Vec<Issue>) {
+    let index: HashMap<u64, usize> = tree.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    // First Tab stop of every subtree. Nodes are in preorder, so a reverse pass sees children before their parent.
+    let mut first: Vec<Option<usize>> = vec![None; tree.nodes.len()];
+    for i in (0..tree.nodes.len()).rev() {
+        let n = &tree.nodes[i];
+        first[i] = if tab_stop(n) { Some(i) } else { n.children.iter().filter_map(|c| index.get(c)).find_map(|&c| first[c]) };
+    }
+    for n in &tree.nodes {
+        let mut prev: Option<Rect> = None;
+        for &c in n.children.iter().filter_map(|c| index.get(c)) {
+            let (Some(stop), r) = (first[c], tree.nodes[c].rect) else { continue };
+            if r.w <= 0.0 || r.h <= 0.0 {
+                continue;
+            }
+            if prev.is_some_and(|p| reads_before(r, p)) {
+                out.push(issue(IssueKind::FocusOrder, &tree.nodes[stop]));
+            }
+            prev = Some(r);
+        }
+    }
+}
+
+/// Whether `b` reads before `a`: entirely above it, or on the same line and entirely to its left.
+fn reads_before(b: Rect, a: Rect) -> bool {
+    const EPS: f32 = 0.5;
+    let above = b.y + b.h <= a.y + EPS;
+    let same_line = b.y < a.y + a.h - EPS && a.y < b.y + b.h - EPS;
+    above || (same_line && b.x + b.w <= a.x + EPS)
 }
 
 fn issue(kind: IssueKind, n: &A11yNode) -> Issue {
     Issue { kind, node: n.id, role: n.a11y.role, label: n.a11y.label.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hey_widgets::A11y;
+
+    fn node(id: u64, rect: (f32, f32, f32, f32), focusable: bool, children: &[u64]) -> A11yNode {
+        let role = if focusable { Role::Button } else { Role::Generic };
+        A11yNode {
+            id,
+            rect: Rect::new(rect.0, rect.1, rect.2, rect.3),
+            a11y: A11y::new(role, format!("n{id}")),
+            disabled: false,
+            focusable,
+            children: children.to_vec(),
+        }
+    }
+
+    fn order_issues(nodes: Vec<A11yNode>) -> Vec<u64> {
+        let tree = A11yTree { root: nodes[0].id, nodes, focus: None };
+        audit_tree(&tree).into_iter().filter(|i| i.kind == IssueKind::FocusOrder).map(|i| i.node).collect()
+    }
+
+    #[test]
+    fn two_columns_filled_one_after_another_pass() {
+        // Column 1 (x 0) holds 3 and 4, column 2 (x 200) holds 6 and 7: Tab goes down column 1, then column 2.
+        let nodes = vec![
+            node(1, (0.0, 0.0, 400.0, 100.0), false, &[2, 5]),
+            node(2, (0.0, 0.0, 180.0, 100.0), false, &[3, 4]),
+            node(3, (0.0, 0.0, 180.0, 40.0), true, &[]),
+            node(4, (0.0, 50.0, 180.0, 40.0), true, &[]),
+            node(5, (200.0, 0.0, 180.0, 100.0), false, &[6, 7]),
+            node(6, (200.0, 0.0, 180.0, 40.0), true, &[]),
+            node(7, (200.0, 50.0, 180.0, 40.0), true, &[]),
+        ];
+        assert!(order_issues(nodes).is_empty());
+    }
+
+    #[test]
+    fn later_sibling_above_or_left_is_flagged_on_its_first_tab_stop() {
+        let nodes = vec![
+            node(1, (0.0, 0.0, 400.0, 200.0), false, &[2, 3, 5]),
+            node(2, (200.0, 0.0, 100.0, 40.0), true, &[]),
+            // Left of 2 on the same line; its first Tab stop is 4.
+            node(3, (0.0, 0.0, 100.0, 40.0), false, &[4]),
+            node(4, (0.0, 0.0, 100.0, 40.0), true, &[]),
+            // Below 3: fine.
+            node(5, (0.0, 100.0, 100.0, 40.0), true, &[]),
+        ];
+        assert_eq!(order_issues(nodes), [4]);
+    }
+
+    #[test]
+    fn disabled_overlapping_and_empty_siblings_are_ignored() {
+        let mut nodes = vec![
+            node(1, (0.0, 0.0, 400.0, 200.0), false, &[2, 3, 4, 5]),
+            node(2, (200.0, 100.0, 100.0, 40.0), true, &[]),
+            // Disabled, above 2: not a Tab stop.
+            node(3, (0.0, 0.0, 100.0, 40.0), true, &[]),
+            // Overlaps 2 (stacked controls): no defined reading order.
+            node(4, (220.0, 110.0, 100.0, 40.0), true, &[]),
+            // Zero-sized (hidden).
+            node(5, (0.0, 0.0, 0.0, 0.0), true, &[]),
+        ];
+        nodes[2].disabled = true;
+        assert!(order_issues(nodes).is_empty());
+    }
 }
