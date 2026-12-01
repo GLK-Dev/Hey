@@ -193,3 +193,72 @@ fn exports_css_and_design_tokens() {
     assert_eq!(figma["industrial-dark"]["color"]["textMuted"]["$type"], "color");
     assert_eq!(figma["industrial-dark"]["motion"]["fast"]["$type"], "duration");
 }
+
+#[test]
+fn steps_easing_parses_and_quantizes() {
+    assert_eq!(Easing::parse("steps(6,end)"), Some(Easing::Steps(6)));
+    assert_eq!(Easing::parse("steps(4)"), Some(Easing::Steps(4)));
+    assert_eq!(Easing::parse("steps(3, jump-end)"), Some(Easing::Steps(3)));
+    assert_eq!(Easing::parse("steps(0)"), None);
+    assert_eq!(Easing::parse("steps(3,start)"), None);
+    let e = Easing::Steps(6);
+    assert_eq!(e.apply(0.0), 0.0);
+    assert_eq!(e.apply(0.5), 0.5);
+    assert!((e.apply(0.99) - 5.0 / 6.0).abs() < 1e-6);
+    assert_eq!(e.apply(1.0), 1.0);
+}
+
+#[test]
+fn builtin_themes_load_highlight_styles() {
+    let ind = Theme::builtin("industrial-dark").unwrap().highlight;
+    assert_eq!((ind.hover, ind.focus, ind.select), (HoverStyle::Sweep, FocusStyle::Contract, SelectStyle::Slide));
+    assert_eq!((ind.wait, ind.notify), (WaitStyle::Segment, NotifyStyle::Slide));
+    assert_eq!(ind.hover_color, Some(Color::hex(0xFFB840)));
+    assert_eq!((ind.focus_ms, ind.notify_offset), (120.0, 16.0));
+
+    let night = Theme::builtin("night-ops").unwrap();
+    assert_eq!(night.easing, Easing::Steps(6));
+    let n = night.highlight;
+    assert_eq!(
+        (n.hover, n.focus, n.select, n.wait, n.notify),
+        (HoverStyle::Glow, FocusStyle::Blink, SelectStyle::Step, WaitStyle::Trail, NotifyStyle::Scan)
+    );
+    assert_eq!((n.focus_blinks, n.glow_blur), (2, 8.0));
+
+    let z = Theme::builtin("zeta-remastered").unwrap().highlight;
+    assert_eq!(
+        (z.hover, z.focus, z.select, z.wait, z.notify),
+        (HoverStyle::Gloss, FocusStyle::Double, SelectStyle::Blink, WaitStyle::Stripes, NotifyStyle::Instant)
+    );
+    assert_eq!(z.hover_color, None);
+}
+
+#[test]
+fn reduced_motion_stills_highlight() {
+    let h = Theme::builtin("night-ops").unwrap().reduced_motion().highlight;
+    assert_eq!((h.hover_ms, h.focus_ms, h.focus_blinks, h.select_ms, h.wait_period_ms, h.notify_ms), (0.0, 0.0, 0, 0.0, 0.0, 0.0));
+    assert_eq!(h.hover, HoverStyle::Glow, "styles stay, only motion stops");
+    assert_eq!(Highlight::from_value(&serde_json::json!({ "hover": "nope" })).hover, HoverStyle::Fill);
+}
+
+#[test]
+fn validation_checks_highlight_and_curve() {
+    let mut v: serde_json::Value = serde_json::from_str(BUILTIN_JSON).unwrap();
+    let t = &mut v["themes"]["night-ops"];
+    t["highlight"]["hover"] = "shimmer".into();
+    t["highlight"]["waitPeriodMs"] = 5.into();
+    t["motion"]["curve"] = "bounce".into();
+    let issues = validate_tokens(&v.to_string());
+    let has = |p: &str| issues.iter().any(|i| i.theme == "night-ops" && i.path == p);
+    assert!(has("highlight.hover") && has("highlight.waitPeriodMs") && has("motion.curve"), "{issues:?}");
+}
+
+#[test]
+fn exports_highlight_tokens() {
+    let css = export_css(BUILTIN_JSON).unwrap();
+    assert!(css.contains("--hey-highlight-hover: sweep;"));
+    assert!(css.contains("--hey-highlight-hover-color: #FFB840;"), "{css}");
+    let figma: serde_json::Value = serde_json::from_str(&export_figma(BUILTIN_JSON).unwrap()).unwrap();
+    assert_eq!(figma["night-ops"]["highlight"]["focus"]["$value"], "blink");
+    assert_eq!(figma["zeta-remastered"]["highlight"]["waitPeriod"]["$value"], "800ms");
+}

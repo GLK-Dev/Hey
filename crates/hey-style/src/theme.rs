@@ -1,6 +1,6 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
-use crate::{Easing, Variant, WidgetState};
+use crate::{Easing, Highlight, Variant, WidgetState};
 use hey_core::Color;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -161,6 +161,8 @@ pub struct Theme {
     pub density: Density,
     /// User text scale factor (1.0 = none); multiplies sizes and paddings together with the density.
     pub text_scale: f32,
+    /// Hover, focus, selection, progress and notification animation styles.
+    pub highlight: Highlight,
 }
 
 fn get<'a>(v: &'a Value, k: &str) -> Result<&'a Value, ThemeError> {
@@ -265,6 +267,7 @@ impl Theme {
             ansi,
             density: Density::Normal,
             text_scale: 1.0,
+            highlight: t.get("highlight").map(Highlight::from_value).unwrap_or_default(),
         })
     }
 
@@ -378,6 +381,7 @@ impl Theme {
         self.fast_ms = 0.0;
         self.base_ms = 0.0;
         self.window_ms = 0.0;
+        self.highlight = self.highlight.still();
         self
     }
 

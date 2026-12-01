@@ -61,6 +61,35 @@ impl Sink<'_> {
     }
 }
 
+fn check_highlight(s: &mut Sink<'_>, h: &Value) {
+    use crate::{FocusStyle, HoverStyle, NotifyStyle, SelectStyle, WaitStyle};
+    type Known = fn(&str) -> bool;
+    let styles: [(&str, Known, &str); 5] = [
+        ("hover", |v| HoverStyle::parse(v).is_some(), "fill, sweep, glow or gloss"),
+        ("focus", |v| FocusStyle::parse(v).is_some(), "ring, contract, blink or double"),
+        ("select", |v| SelectStyle::parse(v).is_some(), "instant, slide, step or blink"),
+        ("wait", |v| WaitStyle::parse(v).is_some(), "segment, trail or stripes"),
+        ("notify", |v| NotifyStyle::parse(v).is_some(), "fade, slide, scan or instant"),
+    ];
+    for (k, ok, expected) in styles {
+        match h.get(k).map(Value::as_str) {
+            None => s.add(format!("highlight.{k}"), "missing"),
+            Some(Some(v)) if ok(v) => {}
+            Some(_) => s.add(format!("highlight.{k}"), format!("must be {expected}")),
+        }
+    }
+    for k in ["hoverMs", "focusMs", "selectMs", "notifyMs"] {
+        s.range(h.get(k), &format!("highlight.{k}"), 0.0, 1000.0);
+    }
+    s.range(h.get("waitPeriodMs"), "highlight.waitPeriodMs", 100.0, 10000.0);
+    s.range(h.get("focusBlinks"), "highlight.focusBlinks", 0.0, 5.0);
+    s.range(h.get("glowBlurPx"), "highlight.glowBlurPx", 0.0, 32.0);
+    s.range(h.get("notifyOffsetPx"), "highlight.notifyOffsetPx", 0.0, 64.0);
+    if h.get("hoverColor").is_some() {
+        s.color(h.get("hoverColor"), "highlight.hoverColor");
+    }
+}
+
 fn check_theme(id: &str, t: &Value, out: &mut Vec<TokenIssue>) {
     let before = out.len();
     let mut s = Sink { theme: id, out };
@@ -93,6 +122,14 @@ fn check_theme(id: &str, t: &Value, out: &mut Vec<TokenIssue>) {
     if let Some(cs) = t.get("controlStyle") {
         if !matches!(cs.as_str(), Some("flat" | "outline" | "bevel")) {
             s.add("controlStyle", "must be flat, outline or bevel");
+        }
+    }
+    if let Some(h) = t.get("highlight") {
+        check_highlight(&mut s, h);
+    }
+    if let Some(c) = t.pointer("/motion/curve") {
+        if c.as_str().and_then(crate::Easing::parse).is_none() {
+            s.add("motion.curve", "not linear, ease-*, cubic-bezier(...) or steps(n)");
         }
     }
     s.color(t.pointer("/terminal/background"), "terminal.background");
@@ -216,6 +253,23 @@ impl Theme {
         line("motion-fast".into(), format!("{}ms", self.fast_ms));
         line("motion-base".into(), format!("{}ms", self.base_ms));
         line("motion-window".into(), format!("{}ms", self.window_ms));
+        let h = &self.highlight;
+        line("highlight-hover".into(), h.hover.as_str().into());
+        line("highlight-hover-duration".into(), format!("{}ms", h.hover_ms));
+        if let Some(c) = h.hover_color {
+            line("highlight-hover-color".into(), hex(c));
+        }
+        line("highlight-glow-blur".into(), format!("{}px", h.glow_blur));
+        line("highlight-focus".into(), h.focus.as_str().into());
+        line("highlight-focus-duration".into(), format!("{}ms", h.focus_ms));
+        line("highlight-focus-blinks".into(), h.focus_blinks.to_string());
+        line("highlight-select".into(), h.select.as_str().into());
+        line("highlight-select-duration".into(), format!("{}ms", h.select_ms));
+        line("highlight-wait".into(), h.wait.as_str().into());
+        line("highlight-wait-period".into(), format!("{}ms", h.wait_period_ms));
+        line("highlight-notify".into(), h.notify.as_str().into());
+        line("highlight-notify-duration".into(), format!("{}ms", h.notify_ms));
+        line("highlight-notify-offset".into(), format!("{}px", h.notify_offset));
         line("font-ui".into(), self.font_ui.join(", "));
         line("font-mono".into(), self.font_mono.clone());
         line("terminal-background".into(), hex(self.terminal_bg));
@@ -238,6 +292,26 @@ impl Theme {
         for (i, c) in self.ansi.iter().enumerate() {
             ansi.insert(i.to_string(), tok("color", hex(*c).into()));
         }
+        let h = &self.highlight;
+        let ms = |v: f32| tok("duration", format!("{v}ms").into());
+        let px = |v: f32| tok("dimension", format!("{v}px").into());
+        let mut highlight = Map::new();
+        highlight.insert("hover".into(), tok("other", h.hover.as_str().into()));
+        highlight.insert("hoverDuration".into(), ms(h.hover_ms));
+        if let Some(c) = h.hover_color {
+            highlight.insert("hoverColor".into(), tok("color", hex(c).into()));
+        }
+        highlight.insert("glowBlur".into(), px(h.glow_blur));
+        highlight.insert("focus".into(), tok("other", h.focus.as_str().into()));
+        highlight.insert("focusDuration".into(), ms(h.focus_ms));
+        highlight.insert("focusBlinks".into(), tok("number", h.focus_blinks.into()));
+        highlight.insert("select".into(), tok("other", h.select.as_str().into()));
+        highlight.insert("selectDuration".into(), ms(h.select_ms));
+        highlight.insert("wait".into(), tok("other", h.wait.as_str().into()));
+        highlight.insert("waitPeriod".into(), ms(h.wait_period_ms));
+        highlight.insert("notify".into(), tok("other", h.notify.as_str().into()));
+        highlight.insert("notifyDuration".into(), ms(h.notify_ms));
+        highlight.insert("notifyOffset".into(), px(h.notify_offset));
         json!({
             "color": color,
             "chamfer": {
@@ -254,6 +328,7 @@ impl Theme {
                 "base": tok("duration", format!("{}ms", self.base_ms).into()),
                 "window": tok("duration", format!("{}ms", self.window_ms).into()),
             },
+            "highlight": highlight,
             "font": {
                 "ui": tok("fontFamily", Value::from(self.font_ui.clone())),
                 "mono": tok("fontFamily", self.font_mono.clone().into()),

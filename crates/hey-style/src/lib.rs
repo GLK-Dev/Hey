@@ -5,6 +5,7 @@
 #![warn(missing_docs)]
 
 mod audit;
+mod highlight;
 mod oklch_theme;
 mod state;
 mod theme;
@@ -12,6 +13,7 @@ mod tokens;
 mod transition;
 
 pub use audit::{apca_contrast, contrast_ratio, relative_luminance, ApcaIssue, ContrastIssue};
+pub use highlight::{FocusStyle, Highlight, HoverStyle, NotifyStyle, SelectStyle, WaitStyle};
 pub use oklch_theme::fit_oklch_contrast;
 pub use state::{Variant, WidgetState};
 pub use theme::{Appearance, Density, Palette, Theme, ThemeError};

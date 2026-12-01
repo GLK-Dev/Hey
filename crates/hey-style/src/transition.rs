@@ -13,13 +13,16 @@ pub enum Easing {
     EaseInOut,
     /// CSS-compatible cubic Bezier curve `cubic-bezier(x1,y1,x2,y2)`.
     Bezier(f32, f32, f32, f32),
+    /// CSS `steps(n, end)`: `n` equal jumps, the last one at the end.
+    Steps(u32),
 }
 
 impl Easing {
     /// The theme uses `cubic-bezier(.2,.8,.2,1)`.
     pub const THEME: Easing = Easing::Bezier(0.2, 0.8, 0.2, 1.0);
 
-    /// Parses a CSS timing function: `linear`, `ease-out`, `ease-in-out` or `cubic-bezier(x1,y1,x2,y2)`.
+    /// Parses a CSS timing function: `linear`, `ease-out`, `ease-in-out`, `cubic-bezier(x1,y1,x2,y2)`
+    /// or `steps(n)` / `steps(n, end)`.
     pub fn parse(s: &str) -> Option<Easing> {
         let s = s.trim();
         match s {
@@ -27,6 +30,15 @@ impl Easing {
             "ease-out" => return Some(Easing::EaseOut),
             "ease-in-out" => return Some(Easing::EaseInOut),
             _ => {}
+        }
+        if let Some(inner) = s.strip_prefix("steps(").and_then(|r| r.strip_suffix(')')) {
+            let mut parts = inner.split(',').map(str::trim);
+            let n: u32 = parts.next()?.parse().ok()?;
+            let ok = match parts.next() {
+                None | Some("end") | Some("jump-end") => parts.next().is_none(),
+                _ => false,
+            };
+            return (ok && n > 0).then_some(Easing::Steps(n));
         }
         let inner = s.strip_prefix("cubic-bezier(")?.strip_suffix(')')?;
         let v: Vec<f32> = inner.split(',').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
@@ -40,6 +52,10 @@ impl Easing {
             Easing::Linear => t,
             Easing::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
             Easing::EaseInOut => t * t * (3.0 - 2.0 * t),
+            Easing::Steps(n) => {
+                let n = n.max(1) as f32;
+                (t * n).floor() / n
+            }
             Easing::Bezier(x1, y1, x2, y2) => {
                 let b = |a: f32, c: f32, s: f32| {
                     let u = 1.0 - s;
