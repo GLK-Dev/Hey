@@ -213,6 +213,7 @@ pub struct App<M, Msg: Send + 'static> {
     auto_theme: bool,
     theme_file: Option<(PathBuf, String)>,
     fonts: Vec<PathBuf>,
+    system_fonts: bool,
     window: WindowConfig,
     init: Command<Msg>,
     time_travel: Option<TtHooks<M, Msg>>,
@@ -247,6 +248,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             auto_theme: false,
             theme_file: None,
             fonts: Vec::new(),
+            system_fonts: true,
             window: WindowConfig::default(),
             init: Command::None,
             time_travel: None,
@@ -326,9 +328,20 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         self
     }
 
-    /// Add a font file; the order defines the fallback chain.
+    /// Add a font file; the order defines the fallback chain. Without any, the embedded Onest
+    /// font is used. The OS emoji, symbol and CJK fonts follow these unless
+    /// [`system_fonts(false)`](Self::system_fonts).
     pub fn font(mut self, path: impl Into<PathBuf>) -> Self {
         self.fonts.push(path.into());
+        self
+    }
+
+    /// Append the OS fallback fonts for emoji, symbols and CJK
+    /// ([`hey_text::system_fallback_paths`]) to the font chain (default `true`). They load lazily,
+    /// on the first character the app fonts lack. Turn off for byte-identical output across
+    /// machines, e.g. in golden tests.
+    pub fn system_fonts(mut self, on: bool) -> Self {
+        self.system_fonts = on;
         self
     }
 
@@ -372,6 +385,9 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         if chain.is_empty() {
             // Default font is Onest (OFL, Cyrillic), embedded into the binary.
             chain.push(fonts.add_bytes(DEFAULT_FONT).map_err(|e| Error::Font { path: None, message: format!("{e:?}") })?);
+        }
+        if self.system_fonts {
+            chain.extend(fonts.add_system_fallbacks());
         }
         let sink = MsgSink::new();
         let watch = self.theme_file.map(|(path, id)| ThemeWatch::new(path, id));

@@ -124,6 +124,12 @@ fn strong_rtl(ch: char) -> Option<bool> {
     }
 }
 
+/// Unicode default-ignorable code points that matter in runs: zero-width and bidi controls,
+/// word joiners, variation selectors and tag characters.
+fn default_ignorable(ch: char) -> bool {
+    matches!(ch, '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
 fn split_runs(fonts: &Fonts, chain: &[FontId], chars: &[(usize, char)]) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     for &(byte, ch) in chars {
@@ -131,8 +137,10 @@ fn split_runs(fonts: &Fonts, chain: &[FontId], chars: &[(usize, char)]) -> Vec<R
         if let Some(r) = runs.last_mut() {
             // Marks and joiners stay with their base; other chars take the first chain font.
             let attaches = matches!(unicode_bidi::bidi_class(ch), unicode_bidi::BidiClass::NSM | unicode_bidi::BidiClass::BN);
-            let same_font =
-                fonts.glyph_index(r.font, ch).is_some() && (attaches || fonts.pick(chain, ch).is_some_and(|(f, _)| f == r.font));
+            // Default-ignorable chars (ZWJ, variation selectors, tags) are invisible: the shaper
+            // hides them, so they stay with their base even when its font lacks them.
+            let same_font = default_ignorable(ch)
+                || fonts.glyph_index(r.font, ch).is_some() && (attaches || fonts.pick(chain, ch).is_some_and(|(f, _)| f == r.font));
             if same_font && rtl_class.is_none_or(|c| c == r.rtl) {
                 r.chars.push((byte, ch));
                 continue;
