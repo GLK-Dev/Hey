@@ -60,4 +60,4 @@ A redraw is requested only after a handled event, a background task result or a 
 
 ## Language policy
 
-All development is in English: identifiers, comments, docs, commit messages and UI strings. Russian is used only for chatting with the maintainer. Localization may be added later, with English as the primary language.
+All development is in English: identifiers, comments, docs, commit messages and UI strings. Localization may be added later, with English as the primary language.
