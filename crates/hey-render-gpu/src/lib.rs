@@ -705,7 +705,7 @@ impl GpuRenderer {
         for y in 0..h as usize {
             let s = y * padded as usize;
             let row_bytes = &data[s..s + row as usize];
-            for px in row_bytes.chunks_exact(8) {
+            for px in row_bytes.as_chunks::<8>().0 {
                 let r = f16_to_f32(u16::from_le_bytes([px[0], px[1]]));
                 let g = f16_to_f32(u16::from_le_bytes([px[2], px[3]]));
                 let b = f16_to_f32(u16::from_le_bytes([px[4], px[5]]));
