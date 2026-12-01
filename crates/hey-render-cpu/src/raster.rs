@@ -55,8 +55,20 @@ pub fn draw(
 }
 
 /// Glyphs are placed on whole pixels (the pen is rounded); coverage comes from the font raster.
+/// Colour glyphs (emoji) keep their own colours; the run colour only contributes its alpha.
 fn draw_text(fb: &mut Framebuffer, fonts: &Fonts, run: &GlyphRun, clip: Option<Rect>) {
+    let fade = run.color.a as f32 / 255.0;
     for g in &run.glyphs {
+        if let Some(img) = fonts.color_glyph(run.font, g.id as u16, run.size_px) {
+            let x0 = g.x.round() as i32 + img.xmin;
+            let y0 = g.y.round() as i32 - img.ymin - img.h as i32;
+            let area = Rect::new(x0 as f32, y0 as f32, img.w as f32, img.h as f32);
+            paint(fb, area, clip, |x, y| {
+                let i = ((y as i32 - y0) as usize * img.w as usize + (x as i32 - x0) as usize) * 4;
+                (Color::rgba(img.data[i], img.data[i + 1], img.data[i + 2], img.data[i + 3]), fade)
+            });
+            continue;
+        }
         let bmp = fonts.bitmap(run.font, g.id as u16, run.size_px);
         if bmp.w == 0 || bmp.h == 0 {
             continue;

@@ -5,11 +5,13 @@
 /// Bundled default font: Onest variable font (SIL OFL 1.1, see `assets/OFL.txt`).
 pub const DEFAULT_FONT: &[u8] = include_bytes!("../assets/Onest-VF.ttf");
 
+mod color;
 mod edit;
 mod fonts;
 mod layout;
 mod outline;
 
+pub use color::GlyphImage;
 pub use edit::{Clipboard, MemoryClipboard, TextEditState};
 pub use fonts::{
     system_fallback_paths, FontAxis, FontError, FontId, FontVariation, Fonts, GlyphBitmap, LineMetrics, SDF_EM_PX, SDF_SPREAD,

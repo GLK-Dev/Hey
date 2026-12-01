@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::color::{self, GlyphImage};
 use crate::outline::{self, Flatten, GlyphSdf, Lines};
 
 /// Font identifier in the registry (matches `GlyphRun::font`).
@@ -151,11 +152,15 @@ struct Slot {
     path: Option<PathBuf>,
 }
 
+/// A cached colour raster; `None` records a glyph without colour data.
+type ColorEntry = Option<Arc<GlyphImage>>;
+
 #[derive(Default)]
 pub struct Fonts {
     slots: Vec<Slot>,
     cache: Mutex<HashMap<(FontId, u16, u32), Arc<GlyphBitmap>>>,
     sdf_cache: Mutex<HashMap<(FontId, u16), Arc<GlyphSdf>>>,
+    color_cache: Mutex<HashMap<(FontId, u16, u32), ColorEntry>>,
 }
 
 impl Fonts {
@@ -328,12 +333,28 @@ impl Fonts {
             })
             .clone()
     }
+
+    /// Colour raster of `glyph` at `size_px`, cached like [`bitmap`](Self::bitmap); `None` when the
+    /// glyph has no colour data, in which case renderers draw the outline in the text colour.
+    /// Covers `COLR` v0 layers, `COLR` v1 paints (gradients, transforms, clips, composite modes)
+    /// and PNG or BGRA bitmaps (`CBDT`, `sbix`), which are scaled from the nearest strike.
+    pub fn color_glyph(&self, font: FontId, glyph: u16, size_px: f32) -> Option<Arc<GlyphImage>> {
+        let key = (font, glyph, size_px.to_bits());
+        let mut cache = self.color_cache.lock().unwrap();
+        cache
+            .entry(key)
+            .or_insert_with(|| {
+                let f = self.face(font)?.ttf()?;
+                color::render(&f, glyph, size_px).map(Arc::new)
+            })
+            .clone()
+    }
 }
 
 /// Fallback fonts installed with the OS for emoji, symbols and CJK, in chain order; only files
-/// that exist are returned. Colour-only emoji fonts (bitmap `CBDT`/`sbix` tables, such as Noto
-/// Color Emoji and Apple Color Emoji) are skipped because the rasterizer draws outlines only.
-/// Segoe UI Emoji on Windows has outlines, so emoji render in a single colour.
+/// that exist are returned. Emoji come first and render in colour through
+/// [`Fonts::color_glyph`]: Segoe UI Emoji (`COLR`) on Windows, Apple Color Emoji (`sbix`) on
+/// macOS, Noto Color Emoji (`CBDT`) on Linux with the outline-only Noto Emoji after it.
 ///
 /// A Han character takes the first CJK font that has it (Simplified Chinese forms on Windows and
 /// Linux). An app showing Japanese or Korean text can put its own font earlier in the chain.
@@ -345,6 +366,7 @@ pub fn system_fallback_paths() -> Vec<PathBuf> {
     } else if cfg!(target_os = "macos") {
         v.extend(
             [
+                "/System/Library/Fonts/Apple Color Emoji.ttc",
                 "/System/Library/Fonts/Apple Symbols.ttf",
                 "/System/Library/Fonts/PingFang.ttc",
                 "/System/Library/Fonts/Hiragino Sans GB.ttc",
@@ -356,6 +378,8 @@ pub fn system_fallback_paths() -> Vec<PathBuf> {
     } else {
         v.extend(
             [
+                "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+                "/usr/share/fonts/noto/NotoColorEmoji.ttf",
                 "/usr/share/fonts/truetype/noto/NotoEmoji-Regular.ttf",
                 "/usr/share/fonts/noto/NotoEmoji-Regular.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",

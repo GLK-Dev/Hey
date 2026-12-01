@@ -15,7 +15,7 @@ pub(crate) struct Lines {
 
 impl Lines {
     /// Bounding box `(min_x, min_y, max_x, max_y)`; `None` for an empty outline.
-    fn bounds(&self) -> Option<(f32, f32, f32, f32)> {
+    pub(crate) fn bounds(&self) -> Option<(f32, f32, f32, f32)> {
         let first = self.segs.first()?;
         let mut b = (first[0], first[1], first[0], first[1]);
         for s in &self.segs {
@@ -27,9 +27,10 @@ impl Lines {
     }
 }
 
-/// `ttf_parser::OutlineBuilder` that scales font units to pixels and flattens curves.
+/// `ttf_parser::OutlineBuilder` that maps font units to pixels and flattens curves.
 pub(crate) struct Flatten {
-    scale: f32,
+    /// Affine map `[a, b, c, d, e, f]`: `x' = a x + c y + e`, `y' = b x + d y + f`.
+    m: [f32; 6],
     /// Maximum distance between a curve and its chords, in pixels.
     tol: f32,
     start: (f32, f32),
@@ -39,11 +40,17 @@ pub(crate) struct Flatten {
 
 impl Flatten {
     pub fn new(scale: f32, tol: f32) -> Self {
-        Flatten { scale, tol, start: (0.0, 0.0), cur: (0.0, 0.0), lines: Lines::default() }
+        Self::with_transform([scale, 0.0, 0.0, scale, 0.0, 0.0], tol)
+    }
+
+    /// Flattens through an arbitrary affine map from font units to pixels.
+    pub fn with_transform(m: [f32; 6], tol: f32) -> Self {
+        Flatten { m, tol, start: (0.0, 0.0), cur: (0.0, 0.0), lines: Lines::default() }
     }
 
     fn pt(&self, x: f32, y: f32) -> (f32, f32) {
-        (x * self.scale, y * self.scale)
+        let m = &self.m;
+        (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
     }
 
     fn push(&mut self, p: (f32, f32)) {

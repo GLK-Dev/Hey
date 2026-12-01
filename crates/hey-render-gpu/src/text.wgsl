@@ -40,3 +40,12 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     let cov = textureLoad(atlas, vec2<i32>(i.src.xy) + local, 0).r;
     return vec4<f32>(i.color.rgb, i.color.a * cov);
 }
+
+// Colour glyphs (emoji): straight-alpha RGBA texels from the colour atlas; the run colour only
+// contributes its alpha.
+@fragment
+fn fs_color(i: VOut) -> @location(0) vec4<f32> {
+    let local = vec2<i32>(floor(i.pos.xy) - i.dst.xy);
+    let c = textureLoad(atlas, vec2<i32>(i.src.xy) + local, 0);
+    return vec4<f32>(c.rgb, c.a * i.color.a);
+}

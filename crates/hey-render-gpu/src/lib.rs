@@ -8,6 +8,8 @@
 //! Text is drawn from an R8 glyph atlas (`atlas.rs`) with whole-pixel placement like the CPU path.
 //! Large text (see [`GpuRenderer::set_sdf_text`]) is drawn from a second atlas of signed distance
 //! fields (`sdf.wgsl`): one field per glyph serves every size, placed at fractional pixels.
+//! Colour glyphs (emoji: `COLR`, `sbix`, `CBDT`) come from a third, RGBA atlas at every size and
+//! keep their own colours; the run colour only fades them, as on the CPU.
 //! Images are one RGBA8 texture each, drawn nearest-neighbour (`image.wgsl`). Output goes to an offscreen texture (tests) or a window surface.
 
 mod atlas;
@@ -106,6 +108,7 @@ enum Kind {
     Material,
     Glyph,
     Sdf,
+    ColorGlyph,
     Image(u32),
 }
 
@@ -121,6 +124,17 @@ struct Batch {
     scissor: (u32, u32, u32, u32),
     start: u32,
     end: u32,
+}
+
+/// Appends a non-empty instance range, merging it into the previous batch when it continues it.
+fn push_batch(batches: &mut Vec<Batch>, kind: Kind, scissor: (u32, u32, u32, u32), start: u32, end: u32) {
+    if end == start {
+        return;
+    }
+    match batches.last_mut() {
+        Some(b) if b.kind == kind && b.scissor == scissor && b.end == start => b.end = end,
+        _ => batches.push(Batch { kind, scissor, start, end }),
+    }
 }
 
 /// A window surface and its current configuration.
@@ -162,6 +176,10 @@ pub struct GpuRenderer {
     sdf_tex: wgpu::Texture,
     sdf_atlas: atlas::Atlas,
     sdf_min_px: Option<f32>,
+    color_pipeline: wgpu::RenderPipeline,
+    color_bind: wgpu::BindGroup,
+    color_tex: wgpu::Texture,
+    color_atlas: atlas::Atlas,
     /// Font store used to rasterize glyphs (text is skipped when `None`).
     pub fonts: Option<Arc<Fonts>>,
     /// Offscreen target (headless mode only).
@@ -488,6 +506,51 @@ impl GpuRenderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sdf_view) },
             ],
         });
+        // Colour glyph pipeline (emoji): same quads and layout, RGBA texels from a third atlas.
+        let color_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hey-color-glyph-pipeline"),
+            layout: Some(&text_layout),
+            vertex: wgpu::VertexState {
+                module: &text_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GlyphInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &gattrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &text_shader,
+                entry_point: Some("fs_color"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(over), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let color_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hey-color-atlas"),
+            size: wgpu::Extent3d { width: atlas::PAGE, height: atlas::PAGE, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let color_view = color_tex.create_view(&Default::default());
+        let color_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hey-color-glyph-bind"),
+            layout: &text_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&color_view) },
+            ],
+        });
         let mat_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hey-material-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("material.wgsl").into()),
@@ -593,6 +656,10 @@ impl GpuRenderer {
             sdf_tex,
             sdf_atlas: atlas::Atlas::default(),
             sdf_min_px: Some(DEFAULT_SDF_MIN_PX),
+            color_pipeline,
+            color_bind,
+            color_tex,
+            color_atlas: atlas::Atlas::default(),
             fonts: None,
             target,
             present,
@@ -842,10 +909,13 @@ impl GpuRenderer {
     }
 
     /// Rasterizes (once) and places the glyphs of a run; mirrors the CPU text path.
-    fn push_text(&mut self, run: &hey_draw::GlyphRun, out: &mut Vec<GlyphInst>) {
+    fn push_text(&mut self, run: &hey_draw::GlyphRun, out: &mut Vec<GlyphInst>, color_out: &mut Vec<GlyphInst>) {
         let Some(fonts) = self.fonts.clone() else { return };
         let color = rgba(run.color);
         for g in &run.glyphs {
+            if self.push_color_glyph(&fonts, run, g, color_out) {
+                continue;
+            }
             let id = g.id as u16;
             let key = (run.font, id, run.size_px.to_bits());
             let bmp = fonts.bitmap(run.font, id, run.size_px);
@@ -884,10 +954,13 @@ impl GpuRenderer {
     }
 
     /// Places the glyphs of a large run from distance fields (built once per glyph, any size).
-    fn push_sdf_text(&mut self, run: &hey_draw::GlyphRun, out: &mut Vec<GlyphInst>) {
+    fn push_sdf_text(&mut self, run: &hey_draw::GlyphRun, out: &mut Vec<GlyphInst>, color_out: &mut Vec<GlyphInst>) {
         let Some(fonts) = self.fonts.clone() else { return };
         let color = rgba(run.color);
         for g in &run.glyphs {
+            if self.push_color_glyph(&fonts, run, g, color_out) {
+                continue;
+            }
             let id = g.id as u16;
             let key = (run.font, id, 0);
             let field = fonts.sdf(run.font, id);
@@ -923,6 +996,47 @@ impl GpuRenderer {
                 color,
             });
         }
+    }
+
+    /// Places `g` from the colour atlas when its font has colour data for it (emoji); `false`
+    /// leaves the glyph to the monochrome paths. Whole-pixel placement, like the CPU path.
+    fn push_color_glyph(&mut self, fonts: &Fonts, run: &hey_draw::GlyphRun, g: &hey_draw::Glyph, out: &mut Vec<GlyphInst>) -> bool {
+        let id = g.id as u16;
+        let Some(img) = fonts.color_glyph(run.font, id, run.size_px) else { return false };
+        if img.w == 0 || img.h == 0 {
+            return true;
+        }
+        let key = (run.font, id, run.size_px.to_bits());
+        let slot = match self.color_atlas.get(key) {
+            Some(s) => s,
+            None => {
+                let s = self.color_atlas.alloc(key, img.w, img.h);
+                if let Some(s) = s {
+                    self.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.color_tex,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d { x: s.x, y: s.y, z: 0 },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &img.data,
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(img.w * 4), rows_per_image: Some(img.h) },
+                        wgpu::Extent3d { width: img.w, height: img.h, depth_or_array_layers: 1 },
+                    );
+                }
+                s
+            }
+        };
+        if let Some(slot) = slot {
+            let x0 = g.x.round() as i32 + img.xmin;
+            let y0 = g.y.round() as i32 - img.ymin - img.h as i32;
+            out.push(GlyphInst {
+                dst: [x0 as f32, y0 as f32, img.w as f32, img.h as f32],
+                src: [slot.x as f32, slot.y as f32, 0.0, 0.0],
+                color: rgba(run.color),
+            });
+        }
+        true
     }
 
     /// Converts a draw command into instances (in painting order).
@@ -1054,6 +1168,10 @@ impl UiRenderer for GpuRenderer {
         if self.sdf_atlas.overflowed {
             self.sdf_atlas.clear();
         }
+        if self.color_atlas.overflowed {
+            self.color_atlas.clear();
+        }
+        let mut color_glyphs: Vec<GlyphInst> = Vec::new();
         let mut instances: Vec<Instance> = Vec::new();
         let mut mat_instances: Vec<MatInst> = Vec::new();
         let mut glyphs: Vec<GlyphInst> = Vec::new();
@@ -1083,12 +1201,21 @@ impl UiRenderer for GpuRenderer {
                 let start = glyphs.len() as u32;
                 if self.sdf_min_px.is_some_and(|min| run.size_px >= min) {
                     kind = Kind::Sdf;
-                    self.push_sdf_text(run, &mut glyphs);
+                    self.push_sdf_text(run, &mut glyphs, &mut color_glyphs);
                 } else {
                     kind = Kind::Glyph;
-                    self.push_text(run, &mut glyphs);
+                    self.push_text(run, &mut glyphs, &mut color_glyphs);
                 }
-                (start, glyphs.len() as u32)
+                if color_glyphs.is_empty() {
+                    (start, glyphs.len() as u32)
+                } else {
+                    // The run's colour glyphs follow its monochrome ones, in their own batch.
+                    push_batch(&mut batches, kind, sc, start, glyphs.len() as u32);
+                    kind = Kind::ColorGlyph;
+                    let start = glyphs.len() as u32;
+                    glyphs.append(&mut color_glyphs);
+                    (start, glyphs.len() as u32)
+                }
             } else if let DrawCmd::Image { rect, image } = cmd {
                 let start = glyphs.len() as u32;
                 if let Some(id) = self.push_image(rect, *image, &mut glyphs) {
@@ -1100,13 +1227,7 @@ impl UiRenderer for GpuRenderer {
                 Self::push_cmd(&mut instances, cmd);
                 (start, instances.len() as u32)
             };
-            if end == start {
-                continue;
-            }
-            match batches.last_mut() {
-                Some(b) if b.kind == kind && b.scissor == sc && b.end == start => b.end = end,
-                _ => batches.push(Batch { kind, scissor: sc, start, end }),
-            }
+            push_batch(&mut batches, kind, sc, start, end);
         }
         let mbytes: &[u8] = bytemuck::cast_slice(&mat_instances);
         if mbytes.len() as u64 > self.materials_cap {
@@ -1231,6 +1352,11 @@ impl UiRenderer for GpuRenderer {
                             Kind::Sdf => {
                                 pass.set_pipeline(&self.sdf_pipeline);
                                 pass.set_bind_group(0, &self.sdf_bind, &[]);
+                                pass.set_vertex_buffer(0, self.glyphs.slice(..));
+                            }
+                            Kind::ColorGlyph => {
+                                pass.set_pipeline(&self.color_pipeline);
+                                pass.set_bind_group(0, &self.color_bind, &[]);
                                 pass.set_vertex_buffer(0, self.glyphs.slice(..));
                             }
                             Kind::Image(id) => {

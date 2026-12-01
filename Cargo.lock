@@ -1777,6 +1777,7 @@ dependencies = [
  "harfrust",
  "hey-core",
  "hey-draw",
+ "png 0.17.16",
  "proptest",
  "ttf-parser",
  "unicode-bidi",

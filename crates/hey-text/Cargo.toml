@@ -17,6 +17,7 @@ unicode-bidi = { workspace = true }
 fontdue = { workspace = true }
 harfrust = { workspace = true }
 ttf-parser = { workspace = true }
+png = { workspace = true }
 
 [dev-dependencies]
 cosmic-text = { workspace = true }
