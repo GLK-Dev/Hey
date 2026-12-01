@@ -9,5 +9,5 @@ pub mod renderer;
 
 pub use cmd::{Border, DrawCmd, Glyph, GlyphRun, ImageId, Shadow};
 pub use image::{Image, ImageStore};
-pub use list::{DisplayList, ListError};
+pub use list::{CmdCounts, DisplayList, ListError};
 pub use renderer::{UiRenderer, Viewport};

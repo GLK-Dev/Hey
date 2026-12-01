@@ -12,7 +12,7 @@ use hey_core::{MsgSink, Size, UiEvent};
 use hey_draw::{DisplayList, Viewport};
 use hey_style::Theme;
 use hey_text::{FontId, Fonts};
-use hey_widgets::{Ui, View};
+use hey_widgets::{FrameStats, Ui, View};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -410,6 +410,8 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             waker: Arc::new(OnceLock::new()),
             redraw: Arc::new(AtomicBool::new(false)),
             timers: self.every.into_iter().map(|(p, f)| Timer::Every(Instant::now() + p, p, f)).collect(),
+            acc: RuntimeStats::default(),
+            last_stats: RuntimeStats::default(),
         };
         rt.run_command(self.init);
         rt.rebuild();
@@ -472,6 +474,26 @@ impl ThemeWatch {
     }
 }
 
+/// Per-frame diagnostics of the MVU runtime, from [`Runtime::stats`].
+///
+/// Covers the work done since the previous frame: messages handled by `update`, the time spent in
+/// `update`, in `view` plus reconcile, and in the shell `tick`, then the [`FrameStats`] of the
+/// frame itself (layout, paint, display-list command counts).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RuntimeStats {
+    /// Messages run through `update`.
+    pub messages: usize,
+    /// Time spent in `update`.
+    pub update: Duration,
+    /// Time spent in `view` and `Ui::reconcile` (0 when the frame reused the previous view).
+    pub view: Duration,
+    /// Time spent in `tick` (timers, background results, theme watch, animations); includes the
+    /// `update` calls it triggered.
+    pub tick: Duration,
+    /// Layout, paint and display-list counts of the frame.
+    pub frame: FrameStats,
+}
+
 /// App runtime: implements `ShellApp`.
 pub struct Runtime<M, Msg: Send + 'static> {
     tt: Option<TimeTravel<M, Msg>>,
@@ -504,6 +526,9 @@ pub struct Runtime<M, Msg: Send + 'static> {
     /// Set by [`MsgSender::request_redraw`], cleared by `tick`.
     redraw: Arc<AtomicBool>,
     timers: Vec<Timer<Msg>>,
+    /// Work since the last frame; moved to `last_stats` by `frame`.
+    acc: RuntimeStats,
+    last_stats: RuntimeStats,
 }
 
 impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
@@ -520,6 +545,7 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
     }
 
     fn rebuild(&mut self) {
+        let start = Instant::now();
         let views = self.views_for(self.current);
         let root = self.ui.root();
         self.ui.reconcile(root, views);
@@ -532,6 +558,7 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
             }
         }
         self.dirty = false;
+        self.acc.view += start.elapsed();
     }
 
     /// Makes `key` the window that `ui` and the `ShellApp` methods refer to. Unknown keys are ignored.
@@ -646,7 +673,10 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
                     continue; // history is read-only while rewound
                 }
                 let label = self.tt.as_ref().map(|t| (t.label)(&m));
+                let start = Instant::now();
                 let cmd = (self.update)(&mut self.model, m);
+                self.acc.update += start.elapsed();
+                self.acc.messages += 1;
                 if let (Some(t), Some(label)) = (&mut self.tt, label) {
                     t.history.push((label, (t.clone)(&self.model)));
                     if t.history.len() > HISTORY_CAP {
@@ -710,7 +740,15 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
         if self.dirty {
             self.rebuild();
         }
-        self.ui.paint(size)
+        let list = self.ui.paint(size);
+        self.last_stats = RuntimeStats { frame: self.ui.stats(), ..std::mem::take(&mut self.acc) };
+        list
+    }
+
+    /// Diagnostics of the last [`frame`](Self::frame): the MVU work since the frame before it and
+    /// the frame's own layout/paint timings and command counts. All zero before the first frame.
+    pub fn stats(&self) -> RuntimeStats {
+        self.last_stats
     }
 
     /// Collect the results of background tasks.
@@ -721,6 +759,32 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
             got = true;
         }
         got | self.pump()
+    }
+
+    fn tick_inner(&mut self) -> bool {
+        let fired = self.fire_timers(Instant::now());
+        let mut redraw = self.poll() | fired | self.redraw.swap(false, Ordering::SeqCst);
+        if let Some(t) = self.watch.as_mut().and_then(ThemeWatch::changed) {
+            for ui in self.parked.values_mut() {
+                ui.set_theme(t.clone());
+            }
+            self.ui.set_theme(t);
+            self.dirty = true;
+            redraw = true;
+        }
+        // Frame-independent animation time; capped so a long idle gap does not skip a transition.
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.last_tick).as_secs_f32() * 1000.0;
+        self.last_tick = now;
+        if self.ui.animating() {
+            self.ui.tick(dt.min(50.0));
+            redraw = true;
+        }
+        for ui in self.parked.values_mut().filter(|u| u.animating()) {
+            ui.tick(dt.min(50.0));
+            redraw = true;
+        }
+        redraw
     }
 }
 
@@ -832,28 +896,9 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
     }
 
     fn tick(&mut self) -> bool {
-        let fired = self.fire_timers(Instant::now());
-        let mut redraw = self.poll() | fired | self.redraw.swap(false, Ordering::SeqCst);
-        if let Some(t) = self.watch.as_mut().and_then(ThemeWatch::changed) {
-            for ui in self.parked.values_mut() {
-                ui.set_theme(t.clone());
-            }
-            self.ui.set_theme(t);
-            self.dirty = true;
-            redraw = true;
-        }
-        // Frame-independent animation time; capped so a long idle gap does not skip a transition.
-        let now = std::time::Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f32() * 1000.0;
-        self.last_tick = now;
-        if self.ui.animating() {
-            self.ui.tick(dt.min(50.0));
-            redraw = true;
-        }
-        for ui in self.parked.values_mut().filter(|u| u.animating()) {
-            ui.tick(dt.min(50.0));
-            redraw = true;
-        }
+        let start = Instant::now();
+        let redraw = self.tick_inner();
+        self.acc.tick += start.elapsed();
         redraw
     }
 

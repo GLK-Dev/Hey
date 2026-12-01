@@ -110,7 +110,13 @@ impl<Msg: 'static> Ui<Msg> {
         let Some(insp) = &mut self.inspector else { return };
         insp.last = out.clone();
         let diff = insp.snapshot.as_ref().map(|s| s.diff(&insp.last).len());
-        let mut lines = vec![format!("{} cmds", out.len())];
+        let n = out.counts();
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+        let mut lines = vec![
+            format!("{} cmds: {} rects, {} texts ({} glyphs)", out.len(), n.rects, n.texts, n.glyphs),
+            // This frame's layout; the paint time is the previous frame's (this one is still running).
+            format!("layout {:.2} ms, paint {:.2} ms", ms(self.stats.layout), ms(self.stats.paint)),
+        ];
         if let Some(d) = diff {
             lines.push(format!("{d} changed vs snapshot"));
         }
@@ -128,7 +134,7 @@ impl<Msg: 'static> Ui<Msg> {
             lines.extend(self.inspect_node(id));
         }
         let line_h = env.font_px * 1.4;
-        let (w, h) = (300.0, line_h * lines.len() as f32 + 12.0);
+        let (w, h) = (340.0, line_h * lines.len() as f32 + 12.0);
         let panel_rect = Rect::new((viewport.w - w - 8.0).max(0.0), 8.0, w, h);
         panel(&env, panel_rect, out);
         for (i, l) in lines.iter().enumerate() {

@@ -24,6 +24,6 @@ pub use dock::{dock_view, Dock, DockNode, DropZone, PanelId};
 pub use list::List;
 pub use overlay::{Dropdown, Menu, Modal, Tooltip};
 pub use textarea::TextArea;
-pub use ui::{Env, OverlayId, OverlayKind, Overlays, Ui, Widget};
+pub use ui::{Env, FrameStats, OverlayId, OverlayKind, Overlays, Ui, Widget};
 pub use view::View;
 pub use widgets::{Button, Icon, Label, Panel, PanelKind, Tabs, TextInput};

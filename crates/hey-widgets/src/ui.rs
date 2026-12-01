@@ -176,6 +176,23 @@ pub struct Ui<Msg> {
     inspector: Option<inspect::Inspector>,
     /// Dev status bar drawn over the frame (time-travel scrubber); `None` costs nothing.
     note: Option<String>,
+    /// Timings and counts of the last `paint`.
+    stats: FrameStats,
+}
+
+/// Timings and counts of the last [`Ui::paint`], for diagnostics overlays and logs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameStats {
+    /// Layout pass (`LayoutTree::compute`).
+    pub layout: Duration,
+    /// Whole `paint`: layout, widget painting, overlays and scaling.
+    pub paint: Duration,
+    /// Commands in the returned display list, by kind.
+    pub cmds: hey_draw::CmdCounts,
+    /// Live widgets.
+    pub widgets: usize,
+    /// Frames painted since the `Ui` was created.
+    pub frames: u64,
 }
 
 /// Crossfade from the previous visual state of a node to its current one.
@@ -216,6 +233,7 @@ impl<Msg: 'static> Ui<Msg> {
             fades: HashMap::new(),
             inspector: None,
             note: None,
+            stats: FrameStats::default(),
             queue: Overlays(Rc::new(RefCell::new(Queue { next: 0, open: Vec::new(), close: Vec::new(), viewport: Size::new(0.0, 0.0) }))),
         }
     }
@@ -782,10 +800,20 @@ impl<Msg: 'static> Ui<Msg> {
     /// layout runs in logical pixels (`viewport / scale`) and the list is scaled back.
     pub fn paint(&mut self, viewport: Size) -> DisplayList {
         let _span = tracing::info_span!("ui_paint").entered();
+        let start = Instant::now();
         let s = self.scale as f32;
         let mut out = self.paint_logical(Size::new(viewport.w / s, viewport.h / s));
         out.scale_by(s);
+        self.stats.paint = start.elapsed();
+        self.stats.cmds = out.counts();
+        self.stats.widgets = self.nodes.len();
+        self.stats.frames += 1;
         out
+    }
+
+    /// Timings and command counts of the last [`Ui::paint`]; `frames` counts every paint.
+    pub fn stats(&self) -> FrameStats {
+        self.stats
     }
 
     /// Renders the UI with the CPU reference renderer, without a window. `viewport` is in physical
@@ -810,7 +838,9 @@ impl<Msg: 'static> Ui<Msg> {
     fn paint_logical(&mut self, viewport: Size) -> DisplayList {
         {
             let _span = tracing::info_span!("layout").entered();
+            let start = Instant::now();
             self.tree.compute(viewport);
+            self.stats.layout = start.elapsed();
         }
         let mut out = DisplayList::new();
         let mut stack = vec![(self.tree.root(), false)];

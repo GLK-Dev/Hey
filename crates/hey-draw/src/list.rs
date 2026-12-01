@@ -11,6 +11,30 @@ pub enum ListError {
     UnclosedPush { count: usize },
 }
 
+/// Per-kind command counts of a [`DisplayList`] (see [`DisplayList::counts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CmdCounts {
+    /// `Rect` commands (fills, borders, shadows).
+    pub rects: usize,
+    /// `Line` commands.
+    pub lines: usize,
+    /// `Text` glyph runs.
+    pub texts: usize,
+    /// Glyphs across all text runs.
+    pub glyphs: usize,
+    /// `Image` commands.
+    pub images: usize,
+    /// `ClipPush` commands (each has a matching `ClipPop`).
+    pub clips: usize,
+}
+
+impl CmdCounts {
+    /// Number of commands, counting each clip push/pop pair as two.
+    pub fn total(&self) -> usize {
+        self.rects + self.lines + self.texts + self.images + self.clips * 2
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DisplayList {
     cmds: Vec<DrawCmd>,
@@ -184,6 +208,25 @@ impl DisplayList {
         self.cmds.len()
     }
 
+    /// Number of commands of each kind, for frame diagnostics.
+    pub fn counts(&self) -> CmdCounts {
+        let mut n = CmdCounts::default();
+        for c in &self.cmds {
+            match c {
+                DrawCmd::Rect { .. } => n.rects += 1,
+                DrawCmd::Line { .. } => n.lines += 1,
+                DrawCmd::Text(run) => {
+                    n.texts += 1;
+                    n.glyphs += run.glyphs.len();
+                }
+                DrawCmd::Image { .. } => n.images += 1,
+                DrawCmd::ClipPush(_) => n.clips += 1,
+                DrawCmd::ClipPop => {}
+            }
+        }
+        n
+    }
+
     pub fn is_empty(&self) -> bool {
         self.cmds.is_empty()
     }
@@ -280,6 +323,23 @@ mod tests {
         assert_eq!(l.validate(), Err(ListError::UnclosedPush { count: 1 }));
         l.push(DrawCmd::ClipPop);
         assert_eq!(l.validate(), Ok(()));
+    }
+
+    #[test]
+    fn counts_by_kind() {
+        use crate::cmd::{Glyph, GlyphRun};
+        let mut l = DisplayList::new();
+        let c = Color::hex(0xFFFFFF);
+        l.push(DrawCmd::ClipPush(r(0.0, 0.0, 10.0, 10.0)));
+        l.push(DrawCmd::fill(r(0.0, 0.0, 1.0, 1.0), c));
+        l.push(DrawCmd::fill(r(1.0, 0.0, 1.0, 1.0), c));
+        l.push(DrawCmd::Line { a: Point::new(0.0, 0.0), b: Point::new(1.0, 1.0), width: 1.0, color: c });
+        let g = Glyph { id: 1, x: 0.0, y: 0.0 };
+        l.push(DrawCmd::Text(GlyphRun { font: 0, size_px: 12.0, color: c, glyphs: vec![g; 3] }));
+        l.push(DrawCmd::ClipPop);
+        let n = l.counts();
+        assert_eq!(n, CmdCounts { rects: 2, lines: 1, texts: 1, glyphs: 3, images: 0, clips: 1 });
+        assert_eq!(n.total(), l.len());
     }
 
     #[test]

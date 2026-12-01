@@ -459,3 +459,32 @@ fn after_and_every_are_deadlines() {
     assert!(rt.model().iter().filter(|&&n| n == 100).count() >= 2, "every reschedules");
     assert!(rt.next_wake().unwrap() > Instant::now() - Duration::from_millis(1));
 }
+
+#[test]
+fn runtime_stats_cover_the_work_since_the_last_frame() {
+    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/onest/Onest[wght].ttf");
+    let mut rt = App::new(Model::default()).update(update).view(view).font(font).build().unwrap();
+    assert_eq!(rt.stats(), hey_shell::RuntimeStats::default());
+    let vp = Size::new(400.0, 300.0);
+    let list = rt.frame(vp);
+    let s = rt.stats();
+    assert_eq!(s.messages, 0);
+    assert_eq!(s.frame.frames, 1);
+    assert_eq!(s.frame.cmds, list.counts());
+
+    let r = rt.ui.tree.rect(rt.ui.tree.children(rt.ui.root())[0]);
+    click(&mut rt, Point::new(r.x + 3.0, r.y + 3.0));
+    click(&mut rt, Point::new(r.x + 3.0, r.y + 3.0));
+    rt.tick();
+    rt.frame(vp);
+    let s = rt.stats();
+    assert_eq!(s.messages, 2);
+    assert_eq!(s.frame.frames, 2);
+    assert!(s.view > Duration::ZERO, "{s:?}");
+    assert!(s.tick > Duration::ZERO, "{s:?}");
+
+    // Nothing happened since: counters start from zero again.
+    rt.frame(vp);
+    let s = rt.stats();
+    assert_eq!((s.messages, s.update, s.view), (0, Duration::ZERO, Duration::ZERO));
+}
