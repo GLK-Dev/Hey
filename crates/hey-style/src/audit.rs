@@ -65,3 +65,48 @@ impl Theme {
         out
     }
 }
+
+/// Signed APCA perceptual contrast (`Lc` in `-108..=+106`) of `foreground` over `background`.
+pub fn apca_contrast(foreground: Color, background: Color) -> f32 {
+    foreground.apca_contrast(background)
+}
+
+/// One colour pair whose absolute APCA perceptual contrast (`|Lc|`) falls below its minimum threshold.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApcaIssue {
+    /// Foreground token name.
+    pub foreground: &'static str,
+    /// Background token name.
+    pub background: &'static str,
+    /// Signed APCA `Lc` value (`-108..=+106`).
+    pub lc: f32,
+    /// Required minimum `|Lc|` (`60.0` body text, `45.0` muted/badge text, `30.0` UI controls).
+    pub min_abs_lc: f32,
+}
+
+impl Theme {
+    /// Audits semantic token pairs against APCA perceptual contrast (`|Lc|`).
+    /// Returns an empty list when every pair meets or exceeds its threshold.
+    pub fn audit_apca(&self) -> Vec<ApcaIssue> {
+        let p = &self.palette;
+        let checks: [(&str, Color, &str, Color, f32); 9] = [
+            ("text", p.text, "panel", p.panel, 60.0),
+            ("text", p.text, "document", p.document, 60.0),
+            ("text", p.text, "control", p.control, 60.0),
+            ("text", p.text, "control_hover", p.control_hover, 60.0),
+            ("text_muted", p.text_muted, "panel", p.panel, 45.0),
+            ("on_accent", p.on_accent, "accent", p.accent, 45.0),
+            ("on_selection", p.on_selection, "selection", p.selection, 45.0),
+            ("focus", p.focus, "panel", p.panel, 30.0),
+            ("accent", p.accent, "panel", p.panel, 30.0),
+        ];
+        let mut out = Vec::new();
+        for (fg, fc, bg, bc, min_abs_lc) in checks {
+            let lc = apca_contrast(fc, bc);
+            if lc.abs() < min_abs_lc {
+                out.push(ApcaIssue { foreground: fg, background: bg, lc, min_abs_lc });
+            }
+        }
+        out
+    }
+}

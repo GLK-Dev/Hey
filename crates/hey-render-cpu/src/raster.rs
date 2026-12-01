@@ -2,12 +2,19 @@
 
 use crate::Framebuffer;
 use hey_core::{Color, Point, Rect};
-use hey_draw::{Border, DrawCmd, GlyphRun, ImageStore, Shadow};
+use hey_draw::{Border, DrawCmd, GlyphRun, ImageStore, MaterialQuality, Shadow};
 use hey_text::Fonts;
 
 const SQRT2: f32 = std::f32::consts::SQRT_2;
 
-pub fn draw(fb: &mut Framebuffer, fonts: Option<&Fonts>, images: Option<&ImageStore>, cmd: &DrawCmd, clip: Option<Rect>) {
+pub fn draw(
+    fb: &mut Framebuffer,
+    fonts: Option<&Fonts>,
+    images: Option<&ImageStore>,
+    cmd: &DrawCmd,
+    clip: Option<Rect>,
+    mat_quality: MaterialQuality,
+) {
     match cmd {
         DrawCmd::Rect { rect, fill, border, chamfer, shadow } => {
             if let Some(s) = shadow {
@@ -16,17 +23,12 @@ pub fn draw(fb: &mut Framebuffer, fonts: Option<&Fonts>, images: Option<&ImageSt
             let c = chamfer.max(0.0);
             let zone = interior(rect, c);
             paint_zone(fb, rect.inflate(1.0), clip, zone, Some(*fill), |x, y| (*fill, shape_cov(rect, c, x, y)));
-            if let Some(Border { width, color }) = border {
-                let h = width / 2.0;
-                let outer = (rect.inflate(h), c + h * (2.0 - SQRT2));
-                let inner = (rect.inflate(-h), (c - h * (2.0 - SQRT2)).max(0.0));
-                // Strictly inside the inner shape both coverages are 1, so the ring adds nothing.
-                let zone = interior(&inner.0, outer.1);
-                paint_zone(fb, rect.inflate(h), clip, zone, None, |x, y| {
-                    let a = shape_cov(&outer.0, outer.1, x, y) - shape_cov(&inner.0, inner.1, x, y);
-                    (*color, a.max(0.0))
-                });
+            if let Some(b) = border {
+                draw_border(fb, rect, c, b, clip);
             }
+        }
+        DrawCmd::Material { rect, chamfer, border, material } => {
+            crate::material::draw_material(fb, rect, *chamfer, border, material, clip, mat_quality);
         }
         DrawCmd::Line { a, b, width, color } => {
             let h = width / 2.0;
@@ -102,7 +104,7 @@ fn overlap(p: f32, a: f32, b: f32) -> f32 {
 }
 
 /// Coverage of pixel `(px,py)` (top-left corner) by a "rectangle with TL/BR chamfer" shape.
-fn shape_cov(r: &Rect, c: f32, px: f32, py: f32) -> f32 {
+pub(crate) fn shape_cov(r: &Rect, c: f32, px: f32, py: f32) -> f32 {
     let mut cov = overlap(px, r.x, r.right()) * overlap(py, r.y, r.bottom());
     if c > 0.0 {
         let (cx, cy) = (px + 0.5, py + 0.5);
@@ -152,6 +154,9 @@ fn interior(r: &Rect, c: f32) -> Option<(i64, i64, i64, i64)> {
 }
 
 /// Walks pixels of `area ∩ clip ∩ framebuffer`; `f(x, y)` -> (color, coverage).
+pub(crate) fn paint_material_pixels(fb: &mut Framebuffer, area: Rect, clip: Option<Rect>, f: impl Fn(f32, f32) -> (Color, f32)) {
+    paint(fb, area, clip, f);
+}
 fn paint(fb: &mut Framebuffer, area: Rect, clip: Option<Rect>, f: impl Fn(f32, f32) -> (Color, f32)) {
     paint_zone(fb, area, clip, None, None, f);
 }
@@ -216,4 +221,15 @@ fn blend(fb: &mut Framebuffer, x: u32, y: u32, c: Color, cov: f32) {
     fb.data[i + 1] = ch(c.g, fb.data[i + 1]);
     fb.data[i + 2] = ch(c.b, fb.data[i + 2]);
     fb.data[i + 3] = (oa * 255.0).round().clamp(0.0, 255.0) as u8;
+}
+
+pub(crate) fn draw_border(fb: &mut Framebuffer, rect: &Rect, c: f32, border: &Border, clip: Option<Rect>) {
+    let h = border.width / 2.0;
+    let outer = (rect.inflate(h), c + h * (2.0 - SQRT2));
+    let inner = (rect.inflate(-h), (c - h * (2.0 - SQRT2)).max(0.0));
+    let zone = interior(&inner.0, outer.1);
+    paint_zone(fb, rect.inflate(h), clip, zone, None, |x, y| {
+        let a = shape_cov(&outer.0, outer.1, x, y) - shape_cov(&inner.0, inner.1, x, y);
+        (border.color, a.max(0.0))
+    });
 }

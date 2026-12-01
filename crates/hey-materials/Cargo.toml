@@ -1,0 +1,17 @@
+[package]
+name = "hey-materials"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+readme.workspace = true
+categories.workspace = true
+keywords.workspace = true
+repository.workspace = true
+description = "Declarative SDF optical materials (Liquid Glass, Chamfered Crystal, Brushed Metal, Neon Edge) for Hey UI"
+
+[dependencies]
+hey-core = { path = "../hey-core", version = "0.1.0" }
+hey-draw = { path = "../hey-draw", version = "0.1.0" }
+hey-layout = { path = "../hey-layout", version = "0.1.0" }
+hey-style = { path = "../hey-style", version = "0.1.0" }
+hey-widgets = { path = "../hey-widgets", version = "0.1.0" }

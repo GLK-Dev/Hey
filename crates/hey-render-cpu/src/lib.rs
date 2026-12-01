@@ -7,13 +7,14 @@
 //! Text is drawn from `hey_text::Fonts` rasters (whole pixels, no subpixel positioning).
 //! Images come from `images` (nearest-neighbour, whole-pixel rect).
 
+mod material;
 mod raster;
 
 use hey_text::Fonts;
 use std::sync::Arc;
 
 use hey_core::Color;
-use hey_draw::{DisplayList, UiRenderer, Viewport};
+use hey_draw::{DisplayList, MaterialQuality, UiRenderer, Viewport};
 
 /// RGBA pixel buffer the CPU renderer draws into.
 pub struct Framebuffer {
@@ -56,12 +57,26 @@ pub struct CpuRenderer {
     pub fonts: Option<Arc<Fonts>>,
     /// Image registry; without it `DrawCmd::Image` is skipped.
     pub images: Option<Arc<hey_draw::ImageStore>>,
+    /// Quality tier used for `DrawCmd::Material` (`Fast` interactive fallback vs `Exact` parity reference).
+    pub material_quality: MaterialQuality,
 }
 
 impl CpuRenderer {
-    /// Creates a renderer with a framebuffer of the given size.
+    /// Creates a renderer with a framebuffer of the given size (`MaterialQuality::Fast` by default).
     pub fn new(width: u32, height: u32) -> Self {
-        Self { fb: Framebuffer::new(width, height), clear_color: Color::rgb(0, 0, 0), fonts: None, images: None }
+        Self {
+            fb: Framebuffer::new(width, height),
+            clear_color: Color::rgb(0, 0, 0),
+            fonts: None,
+            images: None,
+            material_quality: MaterialQuality::Fast,
+        }
+    }
+
+    /// Sets the [`MaterialQuality`] tier (`Exact` matches GPU `material.wgsl` for golden parity).
+    pub fn with_material_quality(mut self, quality: MaterialQuality) -> Self {
+        self.material_quality = quality;
+        self
     }
 }
 
@@ -74,7 +89,7 @@ impl UiRenderer for CpuRenderer {
         debug_assert!(list.validate().is_ok(), "invalid DisplayList");
         self.fb.clear(self.clear_color);
         for (cmd, clip) in list.iter_clipped() {
-            raster::draw(&mut self.fb, self.fonts.as_deref(), self.images.as_deref(), cmd, clip);
+            raster::draw(&mut self.fb, self.fonts.as_deref(), self.images.as_deref(), cmd, clip, self.material_quality);
         }
     }
 }

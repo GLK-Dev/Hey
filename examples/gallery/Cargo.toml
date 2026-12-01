@@ -10,4 +10,5 @@ hey-core = { path = "../../crates/hey-core" }
 hey-layout = { path = "../../crates/hey-layout" }
 hey-style = { path = "../../crates/hey-style" }
 hey-widgets = { path = "../../crates/hey-widgets" }
+hey-materials = { path = "../../crates/hey-materials" }
 hey-shell = { path = "../../crates/hey-shell" }

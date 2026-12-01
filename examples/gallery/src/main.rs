@@ -4,6 +4,7 @@
 
 use hey_core::{Callback, Insets};
 use hey_layout::Style;
+use hey_materials::{GlassPanel, MaterialPreset};
 use hey_shell::{App, Command};
 use hey_style::Variant;
 use hey_widgets::{
@@ -11,7 +12,7 @@ use hey_widgets::{
 };
 use std::{cell::Cell, rc::Rc};
 
-const TABS: [&str; 4] = ["Buttons", "Input", "Selection", "Progress"];
+const TABS: [&str; 5] = ["Buttons", "Input", "Selection", "Progress", "Optics"];
 const FRUITS: [&str; 4] = ["Apple", "Pear", "Plum", "Cherry"];
 
 #[derive(Debug)]
@@ -104,7 +105,7 @@ fn page(m: &Model) -> Vec<View<Msg>> {
                 label("sel", format!("List: {}, dropdown: {}", FRUITS[m.selected], FRUITS[m.pick])),
             ]
         }
-        _ => {
+        3 => {
             let v = m.slider;
             vec![
                 View::leaf("slider", (), move |ui, p| Slider::add(ui, p, 0.0, 100.0, v, 300.0, Callback::new(Msg::Slide))),
@@ -112,6 +113,47 @@ fn page(m: &Model) -> Vec<View<Msg>> {
                 label("val", format!("Value: {v:.0}%")),
             ]
         }
+        _ => vec![
+            View::container(
+                "optics-row-1",
+                Style::row().gap(12.0),
+                vec![
+                    GlassPanel::view(
+                        "glass-card",
+                        Style::column().padding(Insets::all(14.0)).gap(6.0),
+                        MaterialPreset::LiquidGlass,
+                        vec![label("lg-title", "Liquid Glass".into()), label("lg-desc", "SDF refraction + Kawase blur + Fresnel".into())],
+                    ),
+                    GlassPanel::view(
+                        "crystal-card",
+                        Style::column().padding(Insets::all(14.0)).gap(6.0),
+                        MaterialPreset::ChamferedCrystal,
+                        vec![
+                            label("cc-title", "Chamfered Crystal".into()),
+                            label("cc-desc", "45 deg prism + RGB chromatic dispersion".into()),
+                        ],
+                    ),
+                ],
+            ),
+            View::container(
+                "optics-row-2",
+                Style::row().gap(12.0),
+                vec![
+                    GlassPanel::view(
+                        "metal-card",
+                        Style::column().padding(Insets::all(14.0)).gap(6.0),
+                        MaterialPreset::BrushedMetal,
+                        vec![label("bm-title", "Brushed Metal".into()), label("bm-desc", "Anisotropic grain + directional bevel".into())],
+                    ),
+                    GlassPanel::view(
+                        "neon-card",
+                        Style::column().padding(Insets::all(14.0)).gap(6.0),
+                        MaterialPreset::NeonEdge { hdr_boost: 2.4 },
+                        vec![label("ne-title", "HDR Neon Edge".into()), label("ne-desc", "Extended >100 nit rim (HEY_HDR=1)".into())],
+                    ),
+                ],
+            ),
+        ],
     }
 }
 

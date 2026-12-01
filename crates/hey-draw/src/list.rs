@@ -16,6 +16,8 @@ pub enum ListError {
 pub struct CmdCounts {
     /// `Rect` commands (fills, borders, shadows).
     pub rects: usize,
+    /// `Material` optical SDF commands.
+    pub materials: usize,
     /// `Line` commands.
     pub lines: usize,
     /// `Text` glyph runs.
@@ -31,7 +33,7 @@ pub struct CmdCounts {
 impl CmdCounts {
     /// Number of commands, counting each clip push/pop pair as two.
     pub fn total(&self) -> usize {
-        self.rects + self.lines + self.texts + self.images + self.clips * 2
+        self.rects + self.materials + self.lines + self.texts + self.images + self.clips * 2
     }
 }
 
@@ -62,6 +64,12 @@ impl DisplayList {
         for c in &mut self.cmds {
             match c {
                 DrawCmd::Rect { rect: r, .. } | DrawCmd::Image { rect: r, .. } | DrawCmd::ClipPush(r) => *r = r.translate(dx, dy),
+                DrawCmd::Material { rect: r, material, .. } => {
+                    *r = r.translate(dx, dy);
+                    if material.light_radius > 0.0 {
+                        pt(&mut material.light_pos);
+                    }
+                }
                 DrawCmd::Line { a, b, .. } => {
                     pt(a);
                     pt(b);
@@ -113,6 +121,19 @@ impl DisplayList {
                         g.y *= s;
                     }
                 }
+                DrawCmd::Material { rect: r, chamfer, border, material } => {
+                    rect(r);
+                    *chamfer *= s;
+                    if let Some(b) = border {
+                        b.width *= s;
+                    }
+                    material.blur_radius *= s;
+                    material.refraction_px *= s;
+                    material.bezel_width *= s;
+                    material.dispersion_px *= s;
+                    material.light_pos = hey_core::Point::new(material.light_pos.x * s, material.light_pos.y * s);
+                    material.light_radius *= s;
+                }
                 DrawCmd::Image { rect: r, .. } | DrawCmd::ClipPush(r) => rect(r),
                 _ => {}
             }
@@ -125,7 +146,9 @@ impl DisplayList {
         let t = t.clamp(0.0, 1.0);
         let same = from.cmds.len() == to.cmds.len()
             && from.cmds.iter().zip(&to.cmds).all(|(a, b)| match (a, b) {
-                (DrawCmd::Rect { .. }, DrawCmd::Rect { .. }) | (DrawCmd::Line { .. }, DrawCmd::Line { .. }) => true,
+                (DrawCmd::Rect { .. }, DrawCmd::Rect { .. })
+                | (DrawCmd::Material { .. }, DrawCmd::Material { .. })
+                | (DrawCmd::Line { .. }, DrawCmd::Line { .. }) => true,
                 (DrawCmd::Text(x), DrawCmd::Text(y)) => x.glyphs.len() == y.glyphs.len(),
                 (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b) && a == b,
             });
@@ -147,6 +170,17 @@ impl DisplayList {
                     chamfer: *chamfer,
                     shadow: *shadow,
                 },
+                (DrawCmd::Material { border: b0, material: m0, .. }, DrawCmd::Material { rect, chamfer, border, material }) => {
+                    DrawCmd::Material {
+                        rect: *rect,
+                        chamfer: *chamfer,
+                        border: match (b0, border) {
+                            (Some(x), Some(y)) => Some(crate::cmd::Border { width: y.width, color: x.color.lerp_oklch(y.color, t) }),
+                            _ => *border,
+                        },
+                        material: m0.lerp(*material, t),
+                    }
+                }
                 (DrawCmd::Line { color: c0, .. }, DrawCmd::Line { a, b, width, color }) => {
                     DrawCmd::Line { a: *a, b: *b, width: *width, color: c0.lerp(*color, t) }
                 }
@@ -214,6 +248,7 @@ impl DisplayList {
         for c in &self.cmds {
             match c {
                 DrawCmd::Rect { .. } => n.rects += 1,
+                DrawCmd::Material { .. } => n.materials += 1,
                 DrawCmd::Line { .. } => n.lines += 1,
                 DrawCmd::Text(run) => {
                     n.texts += 1;
@@ -298,6 +333,15 @@ fn cmd_line(c: &DrawCmd) -> String {
             let first = run.glyphs.first().map_or(String::new(), |g| format!(" at {:.1},{:.1}", g.x, g.y));
             format!("text {} glyphs {:.1}px {}{first}", run.glyphs.len(), run.size_px, col(&run.color))
         }
+        DrawCmd::Material { rect, chamfer, material, .. } => {
+            format!(
+                "material {} chamfer {chamfer:.1} blur {:.1} refr {:.1} hdr {:.2}",
+                r(rect),
+                material.blur_radius,
+                material.refraction_px,
+                material.hdr_boost
+            )
+        }
         DrawCmd::Image { rect, image } => format!("image #{} {}", image.0, r(rect)),
         DrawCmd::ClipPush(rect) => format!("clip {}", r(rect)),
         DrawCmd::ClipPop => "unclip".to_string(),
@@ -338,7 +382,7 @@ mod tests {
         l.push(DrawCmd::Text(GlyphRun { font: 0, size_px: 12.0, color: c, glyphs: vec![g; 3] }));
         l.push(DrawCmd::ClipPop);
         let n = l.counts();
-        assert_eq!(n, CmdCounts { rects: 2, lines: 1, texts: 1, glyphs: 3, images: 0, clips: 1 });
+        assert_eq!(n, CmdCounts { rects: 2, materials: 0, lines: 1, texts: 1, glyphs: 3, images: 0, clips: 1 });
         assert_eq!(n.total(), l.len());
     }
 

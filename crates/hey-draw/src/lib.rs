@@ -7,7 +7,7 @@ pub mod image;
 pub mod list;
 pub mod renderer;
 
-pub use cmd::{Border, DrawCmd, Glyph, GlyphRun, ImageId, Shadow};
+pub use cmd::{Border, DrawCmd, Glyph, GlyphRun, ImageId, MaterialQuality, OpticalMaterial, Shadow};
 pub use image::{Image, ImageStore};
 pub use list::{CmdCounts, DisplayList, ListError};
 pub use renderer::{UiRenderer, Viewport};

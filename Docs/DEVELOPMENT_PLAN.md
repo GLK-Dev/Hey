@@ -229,17 +229,17 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 ### Фаза 11. Оптические SDF-материалы, OKLCH и HDR (`hey-materials`, `hey-style`, `hey-render-gpu`)
 *Цель: визуальный уровень выше традиционного flat/glassmorphism — физически-вдохновлённая «жидкая оптика» на аналитических SDF.*
 
-- [ ] **Оптические SDF-материалы (Liquid Glass / Chamfered Crystal / Brushed Metal / Neon Edge):**
+- [x] **Оптические SDF-материалы (Liquid Glass / Chamfered Crystal / Brushed Metal / Neon Edge):**
   - Преломление фона (refraction) по градиенту SDF-геометрии фаски (`chamfer` и `radii`) без запечённых текстур.
   - Хроматическая дисперсия (RGB-split на гранях линзы), глубина-зависимое размытие фона (Dual Kawase / depth-aware backdrop blur) с даунскейлом для 120 FPS.
   - Динамический Fresnel и specular-блик по граням, реагирующий на позицию курсора и виртуальный источник света.
-- [ ] **Декларативная система материалов (`hey-materials`):**
+- [x] **Декларативная система материалов (`hey-materials`):**
   - Подключаемые пользовательские WGSL-материалы к любому виджету/панели через `DrawCmd::Material`.
   - Автоматический детерминированный fallback на CPU-бэкенде (плоская/приближённая проекция для слабых GPU и golden-тестов) + уважение `prefers-reduced-motion` и `eco-mode`.
-- [ ] **Перцептивный цвет OKLCH / Oklab в `hey-style`:**
+- [x] **Перцептивный цвет OKLCH / Oklab в `hey-style`:**
   - Хранение и интерполяция токенов/градиентов в OKLCH (без «грязного серого» в переходах).
   - Автоматическая генерация гармоничных светлых/тёмных/высококонтрастных тем из 1–2 акцентных цветов с математической проверкой APCA/WCAG-контраста.
-- [ ] **HDR и Wide Color Gamut (Display-P3 / scRGB, 10-bit surface в `wgpu`):**
+- [x] **HDR и Wide Color Gamut (Display-P3 / scRGB, 10-bit surface в `wgpu`):**
   - Линейный цветовой конвейер и опциональный HDR-вывод: светящиеся акценты (`night-ops` glow > 100 nits) и реалистичные блики на HDR-дисплеях с корректным tone-mapping на SDR.
 
 ### Фаза 12. Физический движок движения и «живая» типографика (`hey-motion`, `hey-text`)

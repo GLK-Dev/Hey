@@ -15,10 +15,11 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use hey_core::{Color, Rect};
-use hey_draw::{DisplayList, DrawCmd, ImageId, ImageStore, UiRenderer, Viewport};
+use hey_draw::{DisplayList, DrawCmd, ImageId, ImageStore, OpticalMaterial, UiRenderer, Viewport};
 use hey_text::Fonts;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 const KIND_FILL: f32 = 0.0;
 const KIND_BORDER: f32 = 1.0;
@@ -50,11 +51,26 @@ struct GlyphInst {
     color: [f32; 4],
 }
 
+/// One optical SDF material quad (`DrawCmd::Material`). 112 bytes (7 x vec4).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct MatInst {
+    shape: [f32; 4],
+    bounds: [f32; 4],
+    tint: [f32; 4],
+    spec: [f32; 4],
+    p0: [f32; 4],
+    p1: [f32; 4],
+    p2: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<MatInst>() == 112);
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
     size: [f32; 2],
-    _pad: [f32; 2],
+    hdr: [f32; 2],
 }
 
 #[derive(Debug)]
@@ -85,6 +101,7 @@ impl std::error::Error for GpuError {}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Shape,
+    Material,
     Glyph,
     Image(u32),
 }
@@ -102,6 +119,7 @@ struct Presenter {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     modes: Vec<wgpu::PresentMode>,
+    can_copy_src: bool,
 }
 
 /// GPU renderer: draws either into an offscreen texture (headless, for tests) or into a window surface.
@@ -113,6 +131,12 @@ pub struct GpuRenderer {
     bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     instances_cap: u64,
+    mat_pipeline: wgpu::RenderPipeline,
+    mat_bgl: wgpu::BindGroupLayout,
+    mat_bind: wgpu::BindGroup,
+    materials: wgpu::Buffer,
+    materials_cap: u64,
+    backdrop_tex: wgpu::Texture,
     text_pipeline: wgpu::RenderPipeline,
     text_bind: wgpu::BindGroup,
     image_pipeline: wgpu::RenderPipeline,
@@ -138,9 +162,14 @@ pub struct GpuRenderer {
 }
 
 impl GpuRenderer {
-    /// Creates a headless renderer. Fails when no adapter is available (callers fall back to CPU).
+    /// Creates a headless 8-bit SDR renderer. Fails when no adapter is available (callers fall back to CPU).
     pub fn new_headless(width: u32, height: u32) -> Result<Self, GpuError> {
-        Self::create(wgpu::Instance::new(&wgpu::InstanceDescriptor::default()), None, width, height)
+        Self::create(wgpu::Instance::new(&wgpu::InstanceDescriptor::default()), None, width, height, false)
+    }
+
+    /// Creates a headless 16-bit float HDR / wide-gamut (`Rgba16Float`) renderer.
+    pub fn new_headless_hdr(width: u32, height: u32) -> Result<Self, GpuError> {
+        Self::create(wgpu::Instance::new(&wgpu::InstanceDescriptor::default()), None, width, height, true)
     }
 
     /// Creates a renderer that presents into `window` (`Arc<winit::window::Window>` works).
@@ -148,10 +177,29 @@ impl GpuRenderer {
     pub fn new_for_window(window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> Result<Self, GpuError> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let surface = instance.create_surface(window).map_err(|e| GpuError::Surface(e.to_string()))?;
-        Self::create(instance, Some(surface), width, height)
+        Self::create(instance, Some(surface), width, height, false)
     }
 
-    fn create(instance: wgpu::Instance, surface: Option<wgpu::Surface<'static>>, width: u32, height: u32) -> Result<Self, GpuError> {
+    /// Creates a window renderer negotiating a 16-bit float HDR surface (`Rgba16Float`) when supported
+    /// by the display/OS, gracefully falling back to 8-bit SDR otherwise.
+    pub fn new_for_window_hdr(window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> Result<Self, GpuError> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let surface = instance.create_surface(window).map_err(|e| GpuError::Surface(e.to_string()))?;
+        Self::create(instance, Some(surface), width, height, true)
+    }
+
+    /// Returns `true` when rendering into an extended-range HDR target (`Rgba16Float`).
+    pub fn is_hdr(&self) -> bool {
+        self.format == HDR_FORMAT
+    }
+
+    fn create(
+        instance: wgpu::Instance,
+        surface: Option<wgpu::Surface<'static>>,
+        width: u32,
+        height: u32,
+        want_hdr: bool,
+    ) -> Result<Self, GpuError> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
@@ -163,17 +211,27 @@ impl GpuRenderer {
         let (width, height) = (width.max(1), height.max(1));
         // A non-sRGB surface format keeps the blending math identical to the CPU reference (gamma space).
         let (format, present) = match surface {
-            None => (FORMAT, None),
+            None => (if want_hdr { HDR_FORMAT } else { FORMAT }, None),
             Some(surface) => {
                 let caps = surface.get_capabilities(&adapter);
-                let format = caps
-                    .formats
-                    .iter()
-                    .copied()
-                    .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
-                    .ok_or_else(|| GpuError::Surface("no non-sRGB 8-bit surface format".into()))?;
+                let hdr_choice = want_hdr.then(|| caps.formats.iter().copied().find(|&f| f == HDR_FORMAT)).flatten();
+                let format = match hdr_choice {
+                    Some(f) => f,
+                    None => caps
+                        .formats
+                        .iter()
+                        .copied()
+                        .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
+                        .ok_or_else(|| GpuError::Surface("no suitable surface format".into()))?,
+                };
+                let can_copy_src = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+                let usage = if can_copy_src {
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+                } else {
+                    wgpu::TextureUsages::RENDER_ATTACHMENT
+                };
                 let config = wgpu::SurfaceConfiguration {
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    usage,
                     format,
                     width,
                     height,
@@ -183,7 +241,7 @@ impl GpuRenderer {
                     view_formats: vec![],
                 };
                 surface.configure(&device, &config);
-                (format, Some(Presenter { surface, config, modes: caps.present_modes.clone() }))
+                (format, Some(Presenter { surface, config, modes: caps.present_modes.clone(), can_copy_src }))
             }
         };
 
@@ -367,6 +425,79 @@ impl GpuRenderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas_view) },
             ],
         });
+        let mat_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hey-material-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("material.wgsl").into()),
+        });
+        let mat_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hey-material-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let mat_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hey-material-layout"),
+            bind_group_layouts: &[&mat_bgl],
+            push_constant_ranges: &[],
+        });
+        let mattrs = wgpu::vertex_attr_array![
+            0 => Float32x4,
+            1 => Float32x4,
+            2 => Float32x4,
+            3 => Float32x4,
+            4 => Float32x4,
+            5 => Float32x4,
+            6 => Float32x4
+        ];
+        let mat_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hey-material-pipeline"),
+            layout: Some(&mat_layout),
+            vertex: wgpu::VertexState {
+                module: &mat_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<MatInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &mattrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &mat_shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(over), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let backdrop_tex = Self::make_backdrop(&device, format, width, height);
+        let mat_bind = Self::make_mat_bind(&device, &mat_bgl, &globals, &backdrop_tex);
+        let materials_cap = 64 * std::mem::size_of::<MatInst>() as u64;
+        let materials = Self::make_instances(&device, materials_cap);
+
         let glyphs_cap = 1024 * std::mem::size_of::<GlyphInst>() as u64;
         let glyphs = Self::make_instances(&device, glyphs_cap);
         let target = present.is_none().then(|| Self::make_target(&device, format, width, height));
@@ -378,6 +509,12 @@ impl GpuRenderer {
             bind_group,
             instances,
             instances_cap,
+            mat_pipeline,
+            mat_bgl,
+            mat_bind,
+            materials,
+            materials_cap,
+            backdrop_tex,
             text_pipeline,
             text_bind,
             image_pipeline,
@@ -404,6 +541,36 @@ impl GpuRenderer {
             size,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
+        })
+    }
+
+    fn make_backdrop(device: &wgpu::Device, format: wgpu::TextureFormat, w: u32, h: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hey-backdrop"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    fn make_mat_bind(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        globals: &wgpu::Buffer,
+        backdrop: &wgpu::Texture,
+    ) -> wgpu::BindGroup {
+        let view = backdrop.create_view(&Default::default());
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hey-material-bind"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+            ],
         })
     }
 
@@ -493,6 +660,62 @@ impl GpuRenderer {
         drop(data);
         buf.unmap();
         out
+    }
+
+    /// Reads the last rendered frame from a headless `Rgba16Float` HDR renderer as `[r, g, b, a]` `f32` pixels.
+    pub fn read_pixels_hdr_f32(&self) -> Result<Vec<[f32; 4]>, GpuError> {
+        if self.format != HDR_FORMAT {
+            return Err(GpuError::Surface("renderer is not in Rgba16Float HDR mode".into()));
+        }
+        let Some(target) = self.target.as_ref() else {
+            return Err(GpuError::Surface("read_pixels_hdr_f32 requires a headless renderer".into()));
+        };
+        let (w, h) = (self.width, self.height);
+        let row = w * 8; // 4 x f16 = 8 bytes per pixel
+        let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hey-hdr-readback"),
+            size: (padded * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([enc.finish()]);
+        let slice = buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        match rx.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(GpuError::Device(e.to_string())),
+            Err(e) => return Err(GpuError::Device(e.to_string())),
+        }
+        let data = slice.get_mapped_range();
+        let mut out = Vec::with_capacity((w * h) as usize);
+        for y in 0..h as usize {
+            let s = y * padded as usize;
+            let row_bytes = &data[s..s + row as usize];
+            for px in row_bytes.chunks_exact(8) {
+                let r = f16_to_f32(u16::from_le_bytes([px[0], px[1]]));
+                let g = f16_to_f32(u16::from_le_bytes([px[2], px[3]]));
+                let b = f16_to_f32(u16::from_le_bytes([px[4], px[5]]));
+                let a = f16_to_f32(u16::from_le_bytes([px[6], px[7]]));
+                out.push([r, g, b, a]);
+            }
+        }
+        drop(data);
+        buf.unmap();
+        Ok(out)
     }
 
     /// Sets the image registry (drops previously uploaded textures).
@@ -628,6 +851,43 @@ fn inflate(r: &Rect, d: f32) -> Rect {
     Rect::new(r.x - d, r.y - d, (r.w + 2.0 * d).max(0.0), (r.h + 2.0 * d).max(0.0))
 }
 
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = ((bits & 0x8000) as u32) << 16;
+    let exp = ((bits >> 10) & 0x1F) as u32;
+    let mant = (bits & 0x03FF) as u32;
+    let f_bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            let mut m = mant;
+            let mut e = 127u32 - 14;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            sign | (e << 23) | ((m & 0x03FF) << 13)
+        }
+    } else if exp == 31 {
+        sign | 0x7F80_0000 | (mant << 13)
+    } else {
+        sign | ((exp + 112) << 23) | (mant << 13)
+    };
+    f32::from_bits(f_bits)
+}
+
+fn mat_inst(rect: &Rect, chamfer: f32, m: &OpticalMaterial) -> MatInst {
+    let b = inflate(rect, 1.0);
+    MatInst {
+        shape: [rect.x, rect.y, rect.w, rect.h],
+        bounds: [b.x.floor(), b.y.floor(), b.right().ceil(), b.bottom().ceil()],
+        tint: rgba(m.tint),
+        spec: rgba(m.specular_color),
+        p0: [chamfer.max(0.0), m.blur_radius, m.refraction_px, m.bezel_width.max(1.0)],
+        p1: [m.dispersion_px, m.fresnel, m.light_pos.x, m.light_pos.y],
+        p2: [m.light_radius, m.hdr_boost, m.anisotropy, m.opacity],
+    }
+}
+
 fn inst(shape: &Rect, kind: f32, color: Color, p: [f32; 4], bounds: &Rect) -> Instance {
     Instance {
         shape: [shape.x, shape.y, shape.w, shape.h],
@@ -655,6 +915,8 @@ impl UiRenderer for GpuRenderer {
         if (w, h) != (self.width, self.height) {
             self.width = w;
             self.height = h;
+            self.backdrop_tex = Self::make_backdrop(&self.device, self.format, w, h);
+            self.mat_bind = Self::make_mat_bind(&self.device, &self.mat_bgl, &self.globals, &self.backdrop_tex);
             if let Some(p) = &mut self.present {
                 p.config.width = w;
                 p.config.height = h;
@@ -673,10 +935,29 @@ impl UiRenderer for GpuRenderer {
             self.atlas.clear();
         }
         let mut instances: Vec<Instance> = Vec::new();
+        let mut mat_instances: Vec<MatInst> = Vec::new();
         let mut glyphs: Vec<GlyphInst> = Vec::new();
         let mut batches: Vec<Batch> = Vec::new();
         for (cmd, clip) in list.iter_clipped() {
             let Some(sc) = scissor(clip, w, h) else { continue };
+            if let DrawCmd::Material { rect, chamfer, border, material } = cmd {
+                if material.opacity > 0.0 && rect.w > 0.0 && rect.h > 0.0 {
+                    let m_idx = mat_instances.len() as u32;
+                    mat_instances.push(mat_inst(rect, *chamfer, material));
+                    batches.push(Batch { kind: Kind::Material, scissor: sc, start: m_idx, end: m_idx + 1 });
+                }
+                if let Some(b) = border {
+                    let s = instances.len() as u32;
+                    let half = b.width / 2.0;
+                    instances.push(inst(rect, KIND_BORDER, b.color, [chamfer.max(0.0), half, 0.0, 0.0], &inflate(rect, half + 1.0)));
+                    let e = instances.len() as u32;
+                    match batches.last_mut() {
+                        Some(prev) if prev.kind == Kind::Shape && prev.scissor == sc && prev.end == s => prev.end = e,
+                        _ => batches.push(Batch { kind: Kind::Shape, scissor: sc, start: s, end: e }),
+                    }
+                }
+                continue;
+            }
             let mut kind = Kind::Shape;
             let (start, end) = if let DrawCmd::Text(run) = cmd {
                 kind = Kind::Glyph;
@@ -702,6 +983,14 @@ impl UiRenderer for GpuRenderer {
                 _ => batches.push(Batch { kind, scissor: sc, start, end }),
             }
         }
+        let mbytes: &[u8] = bytemuck::cast_slice(&mat_instances);
+        if mbytes.len() as u64 > self.materials_cap {
+            self.materials_cap = (mbytes.len() as u64).next_power_of_two();
+            self.materials = Self::make_instances(&self.device, self.materials_cap);
+        }
+        if !mbytes.is_empty() {
+            self.queue.write_buffer(&self.materials, 0, mbytes);
+        }
         let gbytes: &[u8] = bytemuck::cast_slice(&glyphs);
         if gbytes.len() as u64 > self.glyphs_cap {
             self.glyphs_cap = (gbytes.len() as u64).next_power_of_two();
@@ -719,7 +1008,11 @@ impl UiRenderer for GpuRenderer {
         if !bytes.is_empty() {
             self.queue.write_buffer(&self.instances, 0, bytes);
         }
-        self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&Globals { size: [w as f32, h as f32], _pad: [0.0; 2] }));
+        self.queue.write_buffer(
+            &self.globals,
+            0,
+            bytemuck::bytes_of(&Globals { size: [w as f32, h as f32], hdr: [if self.is_hdr() { 1.0 } else { 0.0 }, 0.0] }),
+        );
 
         let frame = match &self.present {
             Some(p) => match Self::acquire(&self.device, p) {
@@ -728,55 +1021,112 @@ impl UiRenderer for GpuRenderer {
             },
             None => None,
         };
-        let view = match (&frame, &self.target) {
-            (Some(f), _) => f.texture.create_view(&Default::default()),
-            (None, Some(t)) => t.create_view(&Default::default()),
-            (None, None) => return,
+        let (dst_tex, can_copy_backdrop) = match (&frame, &self.target, &self.present) {
+            (Some(f), _, Some(p)) => (&f.texture, p.can_copy_src),
+            (None, Some(t), _) => (t, true),
+            _ => return,
         };
+        let view = dst_tex.create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
-        {
-            let cc = rgba(self.clear_color);
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("hey-pass"),
+        let cc = rgba(self.clear_color);
+        let clear_op = wgpu::LoadOp::Clear(wgpu::Color { r: cc[0] as f64, g: cc[1] as f64, b: cc[2] as f64, a: cc[3] as f64 });
+
+        // Segment batches so each `Kind::Material` gets a fresh backdrop copy before its pass.
+        let mut cleared = false;
+        let mut idx = 0usize;
+        if batches.is_empty() {
+            let _pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hey-clear-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: cc[0] as f64, g: cc[1] as f64, b: cc[2] as f64, a: cc[3] as f64 }),
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: wgpu::Operations { load: clear_op, store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            // `None` = nothing bound yet; rebinding happens only when the batch kind changes.
-            let mut bound: Option<Kind> = None;
-            for b in &batches {
-                if bound != Some(b.kind) {
-                    match b.kind {
-                        Kind::Glyph => {
-                            pass.set_pipeline(&self.text_pipeline);
-                            pass.set_bind_group(0, &self.text_bind, &[]);
-                            pass.set_vertex_buffer(0, self.glyphs.slice(..));
-                        }
-                        Kind::Image(id) => {
-                            pass.set_pipeline(&self.image_pipeline);
-                            pass.set_bind_group(0, &self.image_cache[&id], &[]);
-                            pass.set_vertex_buffer(0, self.glyphs.slice(..));
-                        }
-                        Kind::Shape => {
-                            pass.set_pipeline(&self.pipeline);
-                            pass.set_bind_group(0, &self.bind_group, &[]);
-                            pass.set_vertex_buffer(0, self.instances.slice(..));
-                        }
-                    }
-                    bound = Some(b.kind);
+        }
+        while idx < batches.len() {
+            if batches[idx].kind == Kind::Material {
+                if !cleared {
+                    let _clear = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("hey-pre-material-clear"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            resolve_target: None,
+                            ops: wgpu::Operations { load: clear_op, store: wgpu::StoreOp::Store },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    cleared = true;
                 }
-                let (x, y, sw, sh) = b.scissor;
-                pass.set_scissor_rect(x, y, sw, sh);
-                pass.draw(0..6, b.start..b.end);
+                if can_copy_backdrop {
+                    enc.copy_texture_to_texture(
+                        dst_tex.as_image_copy(),
+                        self.backdrop_tex.as_image_copy(),
+                        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    );
+                }
             }
+
+            let load = if !cleared {
+                cleared = true;
+                clear_op
+            } else {
+                wgpu::LoadOp::Load
+            };
+            let mut end_seg = idx + 1;
+            while end_seg < batches.len() && batches[end_seg].kind != Kind::Material {
+                end_seg += 1;
+            }
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("hey-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                let mut bound: Option<Kind> = None;
+                for b in &batches[idx..end_seg] {
+                    if bound != Some(b.kind) {
+                        match b.kind {
+                            Kind::Glyph => {
+                                pass.set_pipeline(&self.text_pipeline);
+                                pass.set_bind_group(0, &self.text_bind, &[]);
+                                pass.set_vertex_buffer(0, self.glyphs.slice(..));
+                            }
+                            Kind::Image(id) => {
+                                pass.set_pipeline(&self.image_pipeline);
+                                pass.set_bind_group(0, &self.image_cache[&id], &[]);
+                                pass.set_vertex_buffer(0, self.glyphs.slice(..));
+                            }
+                            Kind::Shape => {
+                                pass.set_pipeline(&self.pipeline);
+                                pass.set_bind_group(0, &self.bind_group, &[]);
+                                pass.set_vertex_buffer(0, self.instances.slice(..));
+                            }
+                            Kind::Material => {
+                                pass.set_pipeline(&self.mat_pipeline);
+                                pass.set_bind_group(0, &self.mat_bind, &[]);
+                                pass.set_vertex_buffer(0, self.materials.slice(..));
+                            }
+                        }
+                        bound = Some(b.kind);
+                    }
+                    let (x, y, sw, sh) = b.scissor;
+                    pass.set_scissor_rect(x, y, sw, sh);
+                    pass.draw(0..6, b.start..b.end);
+                }
+            }
+            idx = end_seg;
         }
         self.queue.submit([enc.finish()]);
         if let Some(f) = frame {

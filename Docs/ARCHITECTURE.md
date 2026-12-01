@@ -17,6 +17,7 @@ hey-core ← hey-layout, hey-style, hey-text, hey-draw ← hey-widgets ← hey-s
 | `hey-text` | Font registry (fontdue), line layout, `TextEditState` (caret, selection, undo) |
 | `hey-draw` | `DrawCmd`, `DisplayList` (with clip stack and validation), `trait UiRenderer` |
 | `hey-widgets` | `Ui<Msg>`, widgets, `View` + reconcile, focus, overlays (Menu/Modal/Tooltip/Dropdown), clipboard |
+| `hey-materials` | Declarative SDF optical materials (`LiquidGlass`, `ChamferedCrystal`, `BrushedMetal`, `NeonEdge`) and cursor-reactive `GlassPanel` |
 | `hey-render-cpu` | `CpuRenderer`: rasterizes a `DisplayList` into a `Framebuffer`, the reference for golden tests |
 | `hey-shell` | winit + softbuffer window, input normalization, `App`/`Command`/`TaskState`, dialogs (rfd), system clipboard |
 | `hey-agent` | Semantic UI tree, embedded JSON-RPC 2.0 MCP server, declarative Generative UI (`UiPatch`/`GenerativeDeck`), self-healing session tests |

@@ -1,6 +1,6 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
-use hey_core::Color;
+use hey_core::{Color, Oklch};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Easing {
@@ -112,5 +112,56 @@ impl<T: Lerp> Transition<T> {
     }
     pub fn is_running(&self) -> bool {
         self.elapsed_ms < self.duration_ms
+    }
+}
+
+impl Lerp for Oklch {
+    fn lerp(self, to: Oklch, t: f32) -> Oklch {
+        Oklch::lerp(self, to, t)
+    }
+}
+
+/// Multi-stop gradient evaluated in perceptual [`Oklch`] space (no muddy grey midpoints).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OklchGradient {
+    stops: Vec<(f32, Oklch)>,
+}
+
+impl OklchGradient {
+    /// Creates a two-stop OKLCH gradient between `start` (`0.0`) and `end` (`1.0`).
+    pub fn two_stop(start: Color, end: Color) -> Self {
+        Self { stops: vec![(0.0, start.to_oklch()), (1.0, end.to_oklch())] }
+    }
+
+    /// Creates a gradient from `(position_0_to_1, Oklch)` stops (sorted and clamped automatically).
+    pub fn from_stops(mut stops: Vec<(f32, Oklch)>) -> Self {
+        for (pos, _) in &mut stops {
+            *pos = pos.clamp(0.0, 1.0);
+        }
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Self { stops }
+    }
+
+    /// Samples the gradient at `t` in `0.0..=1.0` as [`Oklch`].
+    pub fn sample_oklch(&self, t: f32) -> Oklch {
+        let Some(&(_, first)) = self.stops.first() else {
+            return Oklch::default();
+        };
+        let t = t.clamp(0.0, 1.0);
+        for window in self.stops.windows(2) {
+            let (t0, c0) = window[0];
+            let (t1, c1) = window[1];
+            if t <= t1 {
+                let span = t1 - t0;
+                let local = if span <= 1e-6 { 0.0 } else { (t - t0) / span };
+                return c0.lerp(c1, local);
+            }
+        }
+        self.stops.last().map_or(first, |&(_, last)| last)
+    }
+
+    /// Samples the gradient at `t` in `0.0..=1.0` as gamut-mapped 8-bit sRGB [`Color`].
+    pub fn sample_color(&self, t: f32) -> Color {
+        self.sample_oklch(t).to_color()
     }
 }

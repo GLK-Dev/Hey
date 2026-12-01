@@ -282,7 +282,12 @@ fn create_gpu(_window: &Arc<Window>, _clear: Color, _fonts: Option<Arc<Fonts>>, 
 #[cfg(feature = "gpu")]
 fn create_gpu(window: &Arc<Window>, clear: Color, fonts: Option<Arc<Fonts>>, vsync: bool) -> Result<Backend, Error> {
     let sz = window.inner_size();
-    let mut r = GpuRenderer::new_for_window(window.clone(), sz.width.max(1), sz.height.max(1)).map_err(|e| Error::Gpu(e.to_string()))?;
+    let mut r = (if env_flag("HEY_HDR") {
+        GpuRenderer::new_for_window_hdr(window.clone(), sz.width.max(1), sz.height.max(1))
+    } else {
+        GpuRenderer::new_for_window(window.clone(), sz.width.max(1), sz.height.max(1))
+    })
+    .map_err(|e| Error::Gpu(e.to_string()))?;
     r.clear_color = clear;
     r.fonts = fonts;
     r.set_vsync(vsync);

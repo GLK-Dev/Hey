@@ -1363,6 +1363,7 @@ version = "0.1.0"
 dependencies = [
  "hey-core",
  "hey-layout",
+ "hey-materials",
  "hey-shell",
  "hey-style",
  "hey-widgets",
@@ -1678,6 +1679,17 @@ dependencies = [
  "criterion",
  "hey-core",
  "taffy",
+]
+
+[[package]]
+name = "hey-materials"
+version = "0.1.0"
+dependencies = [
+ "hey-core",
+ "hey-draw",
+ "hey-layout",
+ "hey-style",
+ "hey-widgets",
 ]
 
 [[package]]

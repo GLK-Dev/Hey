@@ -3,13 +3,15 @@
 //! hey-style: themes (design tokens), widget states, transitions.
 
 mod audit;
+mod oklch_theme;
 mod state;
 mod theme;
 mod tokens;
 mod transition;
 
-pub use audit::{contrast_ratio, relative_luminance, ContrastIssue};
+pub use audit::{apca_contrast, contrast_ratio, relative_luminance, ApcaIssue, ContrastIssue};
+pub use oklch_theme::fit_oklch_contrast;
 pub use state::{Variant, WidgetState};
 pub use theme::{Appearance, Density, Palette, Theme, ThemeError};
 pub use tokens::{export_css, export_figma, validate_tokens, TokenIssue};
-pub use transition::{Easing, Lerp, Transition};
+pub use transition::{Easing, Lerp, OklchGradient, Transition};
