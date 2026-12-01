@@ -1778,6 +1778,7 @@ dependencies = [
  "hey-core",
  "hey-draw",
  "proptest",
+ "ttf-parser",
  "unicode-bidi",
  "unicode-segmentation",
 ]

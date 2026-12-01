@@ -252,9 +252,10 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 - [~] **Shared-Element / Layout Morphing поверх MVU-арены:**
   - Автоматический плавный морфинг `Rect`, фаски `chamfer`, цвета и прозрачности при перемещении узла между контейнерами по общему `Key` в `Reconcile`.
   - Status: position done (`View::morph`, also across parents); size, chamfer, colour and opacity are open.
-- [ ] **MSDF/SDF-глифы и вариативные шрифты (Variable Fonts) на GPU:**
+- [~] **MSDF/SDF-глифы и вариативные шрифты (Variable Fonts) на GPU:**
   - Многоканальные SDF-глифы для бесконечного зума и плавных анимаций масштаба/поворота текста без перерастеризации атласа.
   - Поддержка осей вариативных шрифтов (`wght`, `wdth`, `opsz`, `slnt`) с привязкой к пружинной физике, ховеру, скорости скролла и ширине контейнера.
+  - Status: single-channel SDF glyphs (`Fonts::sdf`, GPU SDF text from 48 px, `GpuRenderer::set_sdf_text`) and variable-font instances (`Fonts::axes`, `Fonts::add_instance`) done; multi-channel MSDF and binding axes to springs/hover/scroll are open.
 
 ### Фаза 13. Гибридный рендер-стек: SDF + Compute Vector + 2.5D/3D и Tile Damage Tracking
 *Цель: один `DisplayList` обслуживает и лёгкие UI-виджеты, и сложнейшую векторную/3D-графику на 120–240 FPS.*

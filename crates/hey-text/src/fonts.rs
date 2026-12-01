@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::outline::{self, Flatten, GlyphSdf, Lines};
+
 /// Font identifier in the registry (matches `GlyphRun::font`).
 pub type FontId = u32;
 
@@ -61,24 +63,84 @@ pub struct ShapedGlyph {
     pub x_offset: f32,
 }
 
-/// Raw font bytes plus the cached shaper tables.
-struct ShapeFont {
-    bytes: Arc<[u8]>,
-    data: harfrust::ShaperData,
+/// One variation-axis setting of a variable font, such as weight 700 (`*b"wght"`, 700.0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontVariation {
+    /// OpenType axis tag: `wght`, `wdth`, `opsz`, `slnt`, `ital` or a custom axis.
+    pub tag: [u8; 4],
+    /// Axis value in user units (weight 100..900, width in percent, slant in degrees).
+    pub value: f32,
 }
 
-/// A parsed font: rasterizer plus optional shaper.
+impl FontVariation {
+    /// A setting of the axis `tag` to `value`.
+    pub const fn new(tag: [u8; 4], value: f32) -> Self {
+        Self { tag, value }
+    }
+}
+
+/// A variation axis declared by a variable font (`fvar` table).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontAxis {
+    /// OpenType axis tag.
+    pub tag: [u8; 4],
+    /// Smallest allowed value.
+    pub min: f32,
+    /// Value of the default instance.
+    pub default: f32,
+    /// Largest allowed value.
+    pub max: f32,
+}
+
+/// Size in pixels of one em in a distance-field glyph from [`Fonts::sdf`].
+pub const SDF_EM_PX: f32 = 64.0;
+/// Distance in SDF pixels that maps to the full 0..255 range of [`Fonts::sdf`] samples.
+pub const SDF_SPREAD: f32 = 8.0;
+
+/// A parsed font: rasterizer, raw bytes for outlines and an optional shaper. Instance faces carry
+/// variation settings; their outlines come from `ttf-parser` instead of fontdue, which ignores
+/// variations.
 struct Face {
     font: fontdue::Font,
-    shaping: Option<ShapeFont>,
+    bytes: Arc<[u8]>,
+    shaping: Option<harfrust::ShaperData>,
+    variations: Vec<FontVariation>,
+    instance: Option<harfrust::ShaperInstance>,
 }
 
 impl Face {
     fn parse(data: &[u8]) -> Result<Self, FontError> {
         let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default()).map_err(FontError::Parse)?;
-        let bytes: Arc<[u8]> = Arc::from(data);
-        let shaping = harfrust::FontRef::new(&bytes).ok().map(|r| ShapeFont { data: harfrust::ShaperData::new(&r), bytes: bytes.clone() });
-        Ok(Face { font, shaping })
+        Ok(Self::with_font(font, Arc::from(data), Vec::new()))
+    }
+
+    fn with_font(font: fontdue::Font, bytes: Arc<[u8]>, variations: Vec<FontVariation>) -> Self {
+        let r = harfrust::FontRef::new(&bytes).ok();
+        let shaping = r.as_ref().map(harfrust::ShaperData::new);
+        let instance = match (&r, variations.is_empty()) {
+            (Some(r), false) => {
+                Some(harfrust::ShaperInstance::from_variations(r, variations.iter().map(|v| (harfrust::Tag::new(&v.tag), v.value))))
+            }
+            _ => None,
+        };
+        Face { font, bytes, shaping, variations, instance }
+    }
+
+    /// The font parsed by `ttf-parser` with this face's variations applied.
+    fn ttf(&self) -> Option<ttf_parser::Face<'_>> {
+        let mut f = ttf_parser::Face::parse(&self.bytes, 0).ok()?;
+        for v in &self.variations {
+            f.set_variation(ttf_parser::Tag::from_bytes(&v.tag), v.value);
+        }
+        Some(f)
+    }
+
+    /// Outline of `glyph` at `size_px`, flattened to lines within `tol` pixels.
+    fn outline(&self, glyph: u16, size_px: f32, tol: f32) -> Option<Lines> {
+        let f = self.ttf()?;
+        let mut b = Flatten::new(size_px / f.units_per_em() as f32, tol);
+        f.outline_glyph(ttf_parser::GlyphId(glyph), &mut b);
+        Some(b.finish())
     }
 }
 
@@ -93,6 +155,7 @@ struct Slot {
 pub struct Fonts {
     slots: Vec<Slot>,
     cache: Mutex<HashMap<(FontId, u16, u32), Arc<GlyphBitmap>>>,
+    sdf_cache: Mutex<HashMap<(FontId, u16), Arc<GlyphSdf>>>,
 }
 
 impl Fonts {
@@ -109,6 +172,27 @@ impl Fonts {
     pub fn add_file(&mut self, path: impl AsRef<Path>) -> Result<FontId, FontError> {
         let data = std::fs::read(path).map_err(FontError::Io)?;
         self.add_bytes(&data)
+    }
+
+    /// Registers a named instance of the variable font `base`, for example a weight of 650 or
+    /// a condensed width, and returns its id. The instance shares the font data, shapes with
+    /// the variations applied (advances and kerning follow the axes) and rasterizes from the
+    /// varied outlines. Axes the font lacks are ignored; values are clamped to the axis range.
+    /// Use [`axes`](Self::axes) to list what the font supports.
+    pub fn add_instance(&mut self, base: FontId, variations: &[FontVariation]) -> Result<FontId, FontError> {
+        let face = self.face(base).ok_or(FontError::Parse("no such font"))?;
+        let face = Face::with_font(face.font.clone(), face.bytes.clone(), variations.to_vec());
+        self.slots.push(Slot { face: OnceLock::from(Some(face)), path: None });
+        Ok((self.slots.len() - 1) as FontId)
+    }
+
+    /// Variation axes of `font`; empty for a static font.
+    pub fn axes(&self, font: FontId) -> Vec<FontAxis> {
+        let Some(f) = self.face(font).and_then(Face::ttf) else { return Vec::new() };
+        f.variation_axes()
+            .into_iter()
+            .map(|a| FontAxis { tag: a.tag.to_bytes(), min: a.min_value, default: a.def_value, max: a.max_value })
+            .collect()
     }
 
     /// Registers a font file that is read and parsed only when a lookup first reaches it, that is
@@ -165,9 +249,10 @@ impl Fonts {
     /// Shapes `chars` (byte offset, char) with one font: kerning, ligatures, contextual forms.
     /// Glyphs come back in logical order. `None` if the font cannot be shaped.
     pub fn shape(&self, font: FontId, chars: &[(usize, char)], rtl: bool, size_px: f32) -> Option<Vec<ShapedGlyph>> {
-        let sf = self.face(font)?.shaping.as_ref()?;
-        let font_ref = harfrust::FontRef::new(&sf.bytes).ok()?;
-        let shaper = sf.data.shaper(&font_ref).build();
+        let face = self.face(font)?;
+        let data = face.shaping.as_ref()?;
+        let font_ref = harfrust::FontRef::new(&face.bytes).ok()?;
+        let shaper = data.shaper(&font_ref).instance(face.instance.as_ref()).build();
         let mut buf = harfrust::UnicodeBuffer::new();
         for &(byte, ch) in chars {
             buf.add(ch, byte as u32);
@@ -193,7 +278,14 @@ impl Fonts {
     }
 
     pub fn advance(&self, font: FontId, glyph: u16, size_px: f32) -> f32 {
-        self.face(font).map_or(0.0, |f| f.font.metrics_indexed(glyph, size_px).advance_width)
+        let Some(face) = self.face(font) else { return 0.0 };
+        if face.variations.is_empty() {
+            return face.font.metrics_indexed(glyph, size_px).advance_width;
+        }
+        // Instance advances come from the varied `hmtx`/`HVAR`, which fontdue does not read.
+        face.ttf()
+            .and_then(|f| Some(f.glyph_hor_advance(ttf_parser::GlyphId(glyph))? as f32 * size_px / f.units_per_em() as f32))
+            .unwrap_or(0.0)
     }
 
     pub fn line_metrics(&self, font: FontId, size_px: f32) -> LineMetrics {
@@ -213,8 +305,26 @@ impl Fonts {
                 let Some(face) = self.face(font) else {
                     return Arc::new(GlyphBitmap { xmin: 0, ymin: 0, w: 0, h: 0, data: Vec::new() });
                 };
+                if !face.variations.is_empty() {
+                    return Arc::new(outline::rasterize(&face.outline(glyph, size_px, 0.1).unwrap_or_default()));
+                }
                 let (m, data) = face.font.rasterize_indexed(glyph, size_px);
                 Arc::new(GlyphBitmap { xmin: m.xmin, ymin: m.ymin, w: m.width as u32, h: m.height as u32, data })
+            })
+            .clone()
+    }
+
+    /// Signed distance field of a glyph, independent of the draw size: one em is
+    /// [`SDF_EM_PX`] pixels and a sample covers [`SDF_SPREAD`] pixels each side of the edge.
+    /// Scaling it to `size_px` gives crisp edges at large sizes from one cached raster; renderers
+    /// use it for big text and use [`bitmap`](Self::bitmap) for body sizes.
+    pub fn sdf(&self, font: FontId, glyph: u16) -> Arc<GlyphSdf> {
+        let mut cache = self.sdf_cache.lock().unwrap();
+        cache
+            .entry((font, glyph))
+            .or_insert_with(|| {
+                let lines = self.face(font).and_then(|f| f.outline(glyph, SDF_EM_PX, 0.05)).unwrap_or_default();
+                Arc::new(outline::sdf(&lines, SDF_EM_PX, SDF_SPREAD))
             })
             .clone()
     }

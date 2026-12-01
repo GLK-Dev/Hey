@@ -8,10 +8,14 @@ pub const DEFAULT_FONT: &[u8] = include_bytes!("../assets/Onest-VF.ttf");
 mod edit;
 mod fonts;
 mod layout;
+mod outline;
 
 pub use edit::{Clipboard, MemoryClipboard, TextEditState};
-pub use fonts::{system_fallback_paths, FontError, FontId, Fonts, GlyphBitmap, LineMetrics};
+pub use fonts::{
+    system_fallback_paths, FontAxis, FontError, FontId, FontVariation, Fonts, GlyphBitmap, LineMetrics, SDF_EM_PX, SDF_SPREAD,
+};
 pub use layout::{layout, measure, Align, Layout, Line, PlacedGlyph, TextStyle};
+pub use outline::GlyphSdf;
 
 #[cfg(test)]
 mod tests {

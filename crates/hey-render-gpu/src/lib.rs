@@ -6,6 +6,8 @@
 //! the CPU math (box-filter rect coverage, chamfer, centered border, erf shadow, capsule line).
 //!
 //! Text is drawn from an R8 glyph atlas (`atlas.rs`) with whole-pixel placement like the CPU path.
+//! Large text (see [`GpuRenderer::set_sdf_text`]) is drawn from a second atlas of signed distance
+//! fields (`sdf.wgsl`): one field per glyph serves every size, placed at fractional pixels.
 //! Images are one RGBA8 texture each, drawn nearest-neighbour (`image.wgsl`). Output goes to an offscreen texture (tests) or a window surface.
 
 mod atlas;
@@ -46,7 +48,7 @@ const _: () = assert!(std::mem::size_of::<Instance>() == 64);
 struct GlyphInst {
     /// Destination `x, y, w, h` in whole pixels.
     dst: [f32; 4],
-    /// Atlas texel origin `x, y` (z, w unused).
+    /// Atlas texel origin `x, y`; for SDF glyphs also the field size `w, h` (unused otherwise).
     src: [f32; 4],
     color: [f32; 4],
 }
@@ -103,8 +105,15 @@ enum Kind {
     Shape,
     Material,
     Glyph,
+    Sdf,
     Image(u32),
 }
+
+// `sdf.wgsl` hard-codes the distance spread.
+const _: () = assert!(hey_text::SDF_SPREAD == 8.0);
+
+/// Default text size (pixels) from which glyphs are drawn from distance fields.
+const DEFAULT_SDF_MIN_PX: f32 = 48.0;
 
 /// A run of instances (shapes, glyphs or one image's quads) drawn under one scissor rectangle `(x, y, w, h)`.
 struct Batch {
@@ -148,6 +157,11 @@ pub struct GpuRenderer {
     glyphs_cap: u64,
     atlas_tex: wgpu::Texture,
     atlas: atlas::Atlas,
+    sdf_pipeline: wgpu::RenderPipeline,
+    sdf_bind: wgpu::BindGroup,
+    sdf_tex: wgpu::Texture,
+    sdf_atlas: atlas::Atlas,
+    sdf_min_px: Option<f32>,
     /// Font store used to rasterize glyphs (text is skipped when `None`).
     pub fonts: Option<Arc<Fonts>>,
     /// Offscreen target (headless mode only).
@@ -425,6 +439,55 @@ impl GpuRenderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas_view) },
             ],
         });
+        // SDF text pipeline: same quad layout and bind group layout, its own shader and atlas.
+        let sdf_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hey-sdf-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("sdf.wgsl").into()),
+        });
+        let sdf_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hey-sdf-pipeline"),
+            layout: Some(&text_layout),
+            vertex: wgpu::VertexState {
+                module: &sdf_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GlyphInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &gattrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &sdf_shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(over), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let sdf_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hey-sdf-atlas"),
+            size: wgpu::Extent3d { width: atlas::PAGE, height: atlas::PAGE, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let sdf_view = sdf_tex.create_view(&Default::default());
+        let sdf_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hey-sdf-bind"),
+            layout: &text_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sdf_view) },
+            ],
+        });
         let mat_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hey-material-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("material.wgsl").into()),
@@ -525,6 +588,11 @@ impl GpuRenderer {
             glyphs_cap,
             atlas_tex,
             atlas: atlas::Atlas::default(),
+            sdf_pipeline,
+            sdf_bind,
+            sdf_tex,
+            sdf_atlas: atlas::Atlas::default(),
+            sdf_min_px: Some(DEFAULT_SDF_MIN_PX),
             fonts: None,
             target,
             present,
@@ -718,6 +786,13 @@ impl GpuRenderer {
         Ok(out)
     }
 
+    /// Text at or above `min_px` pixels is drawn from signed distance fields (one field per glyph for
+    /// every size, fractional placement); smaller text and `None` use the bitmap atlas, which matches
+    /// the CPU renderer pixel for pixel. Default: 48 px.
+    pub fn set_sdf_text(&mut self, min_px: Option<f32>) {
+        self.sdf_min_px = min_px;
+    }
+
     /// Sets the image registry (drops previously uploaded textures).
     pub fn set_images(&mut self, images: Option<Arc<ImageStore>>) {
         self.images = images;
@@ -803,6 +878,48 @@ impl GpuRenderer {
             out.push(GlyphInst {
                 dst: [x0 as f32, y0 as f32, bmp.w as f32, bmp.h as f32],
                 src: [slot.x as f32, slot.y as f32, 0.0, 0.0],
+                color,
+            });
+        }
+    }
+
+    /// Places the glyphs of a large run from distance fields (built once per glyph, any size).
+    fn push_sdf_text(&mut self, run: &hey_draw::GlyphRun, out: &mut Vec<GlyphInst>) {
+        let Some(fonts) = self.fonts.clone() else { return };
+        let color = rgba(run.color);
+        for g in &run.glyphs {
+            let id = g.id as u16;
+            let key = (run.font, id, 0);
+            let field = fonts.sdf(run.font, id);
+            if field.w == 0 || field.h == 0 {
+                continue;
+            }
+            let slot = match self.sdf_atlas.get(key) {
+                Some(s) => s,
+                None => {
+                    let s = self.sdf_atlas.alloc(key, field.w, field.h);
+                    if let Some(s) = s {
+                        self.queue.write_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture: &self.sdf_tex,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d { x: s.x, y: s.y, z: 0 },
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            &field.data,
+                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(field.w), rows_per_image: Some(field.h) },
+                            wgpu::Extent3d { width: field.w, height: field.h, depth_or_array_layers: 1 },
+                        );
+                    }
+                    s
+                }
+            };
+            let Some(slot) = slot else { continue };
+            let k = run.size_px / field.em_px;
+            let (fw, fh) = (field.w as f32, field.h as f32);
+            out.push(GlyphInst {
+                dst: [g.x + field.xmin as f32 * k, g.y - (field.ymin as f32 + fh) * k, fw * k, fh * k],
+                src: [slot.x as f32, slot.y as f32, fw, fh],
                 color,
             });
         }
@@ -934,6 +1051,9 @@ impl UiRenderer for GpuRenderer {
         if self.atlas.overflowed {
             self.atlas.clear();
         }
+        if self.sdf_atlas.overflowed {
+            self.sdf_atlas.clear();
+        }
         let mut instances: Vec<Instance> = Vec::new();
         let mut mat_instances: Vec<MatInst> = Vec::new();
         let mut glyphs: Vec<GlyphInst> = Vec::new();
@@ -960,9 +1080,14 @@ impl UiRenderer for GpuRenderer {
             }
             let mut kind = Kind::Shape;
             let (start, end) = if let DrawCmd::Text(run) = cmd {
-                kind = Kind::Glyph;
                 let start = glyphs.len() as u32;
-                self.push_text(run, &mut glyphs);
+                if self.sdf_min_px.is_some_and(|min| run.size_px >= min) {
+                    kind = Kind::Sdf;
+                    self.push_sdf_text(run, &mut glyphs);
+                } else {
+                    kind = Kind::Glyph;
+                    self.push_text(run, &mut glyphs);
+                }
                 (start, glyphs.len() as u32)
             } else if let DrawCmd::Image { rect, image } = cmd {
                 let start = glyphs.len() as u32;
@@ -1101,6 +1226,11 @@ impl UiRenderer for GpuRenderer {
                             Kind::Glyph => {
                                 pass.set_pipeline(&self.text_pipeline);
                                 pass.set_bind_group(0, &self.text_bind, &[]);
+                                pass.set_vertex_buffer(0, self.glyphs.slice(..));
+                            }
+                            Kind::Sdf => {
+                                pass.set_pipeline(&self.sdf_pipeline);
+                                pass.set_bind_group(0, &self.sdf_bind, &[]);
                                 pass.set_vertex_buffer(0, self.glyphs.slice(..));
                             }
                             Kind::Image(id) => {

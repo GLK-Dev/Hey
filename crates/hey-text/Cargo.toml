@@ -16,6 +16,7 @@ unicode-segmentation = { workspace = true }
 unicode-bidi = { workspace = true }
 fontdue = { workspace = true }
 harfrust = { workspace = true }
+ttf-parser = { workspace = true }
 
 [dev-dependencies]
 cosmic-text = { workspace = true }
