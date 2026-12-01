@@ -1761,6 +1761,7 @@ dependencies = [
  "hey-core",
  "hey-draw",
  "hey-layout",
+ "hey-materials",
  "hey-render-cpu",
  "hey-shell",
  "hey-style",
