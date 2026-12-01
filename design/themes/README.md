@@ -22,7 +22,7 @@
 
 Анимации на PNG не видны — смотрите их на досках-комплектах (раздел «Движение») и в `motion/themes-highlight.mp4`.
 
-`tokens/tokens.json` не менялся: `gui/tests/step1.rs` сверяет с ним `tokens.rs`. Тема `industrial-dark` в `themes.json` опирается на базовую палитру, с per-theme размерами срезов (`8 / 16 / 18`).
+Тема `industrial-dark` в `themes.json` опирается на базовую палитру из `tokens/tokens.json`. Размеры срезов задаёт `themes.json` для каждой темы. Базовые значения в `tokens/tokens.json` и `tokens/heos_design.h` совпадают с `industrial-dark` (`8 / 16 / 18`). На HTML-досках `components/Components*.dc.html` осталась старая подпись «срез 5/9/18»; это исходный экспорт макета, он не источник значений.
 
 ## Чем темы отличаются
 

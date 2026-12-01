@@ -11,8 +11,8 @@
 
 namespace heos {
 
-const float kChamferSmall  = 5.0f;   // метки, поля, чекбоксы
-const float kChamferMedium = 9.0f;   // кнопки, плитки
+const float kChamferSmall  = 8.0f;   // метки, поля, чекбоксы
+const float kChamferMedium = 16.0f;   // кнопки, плитки
 const float kChamferLarge  = 18.0f;  // окна, диалоги
 
 const rgb_color kMedia     = {0xB0, 0x26, 0xFF, 255};  // медиа и ИИ
