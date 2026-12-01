@@ -10,6 +10,7 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ### Changed
 - `Command` has two new variants (`Stream`, `After`); exhaustive matches on it need new arms. `ShellApp::pending` no longer keeps the loop polling for `watch_theme` or for background tasks when a waker is installed: the shell now sleeps until a message, a timer deadline (`ShellApp::next_wake`) or an animation. `App::watch_theme` checks the file on a 250 ms deadline instead of on every tick.
+- Every public item in all crates has rustdoc, and each crate enables `#![warn(missing_docs)]`, so CI (`clippy -D warnings`) rejects undocumented public API.
 - The light theme accent is darker (`#C47400`), so it passes the 3:1 contrast audit on the panel and keeps 4.5:1 for text on accent. `builtin_themes_pass_contrast_audit` now requires an empty result for the light theme; the site screenshots were regenerated.
 
 ### Added

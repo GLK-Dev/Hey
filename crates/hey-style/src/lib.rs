@@ -2,6 +2,8 @@
 
 //! hey-style: themes (design tokens), widget states, transitions.
 
+#![warn(missing_docs)]
+
 mod audit;
 mod oklch_theme;
 mod state;

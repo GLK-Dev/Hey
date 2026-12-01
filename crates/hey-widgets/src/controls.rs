@@ -66,6 +66,7 @@ pub struct Checkbox<Msg> {
 }
 
 impl<Msg: 'static> Checkbox<Msg> {
+    /// Adds a check box; `on_change` gets the new state.
     pub fn add(ui: &mut Ui<Msg>, parent: NodeId, label: &str, checked: bool, on_change: Callback<Msg, bool>) -> NodeId {
         let env = ui.env.clone();
         let t = label.to_string();
@@ -118,6 +119,7 @@ impl<Msg: 'static> Toggle<Msg> {
         box_size(env) * 2.0
     }
 
+    /// Adds a switch; `on_change` gets the new state.
     pub fn add(ui: &mut Ui<Msg>, parent: NodeId, label: &str, on: bool, on_change: Callback<Msg, bool>) -> NodeId {
         let env = ui.env.clone();
         let t = label.to_string();
@@ -172,6 +174,7 @@ pub struct Radio<Msg> {
 }
 
 impl<Msg: 'static> Radio<Msg> {
+    /// Adds radio button `index` of `group`; `on_select` gets `index` when chosen.
     pub fn add(ui: &mut Ui<Msg>, parent: NodeId, label: &str, index: usize, group: RadioGroup, on_select: Callback<Msg, usize>) -> NodeId {
         let env = ui.env.clone();
         let t = label.to_string();
@@ -227,6 +230,7 @@ pub struct Slider<Msg> {
 }
 
 impl<Msg: 'static> Slider<Msg> {
+    /// Adds a slider over `min..=max`, `width` px wide; `on_change` gets the new value.
     pub fn add(ui: &mut Ui<Msg>, parent: NodeId, min: f32, max: f32, value: f32, width: f32, on_change: Callback<Msg, f32>) -> NodeId {
         let env = ui.env.clone();
         let h = (env.font_px * 1.6).round();
@@ -319,12 +323,14 @@ pub struct ProgressBar {
 }
 
 impl ProgressBar {
+    /// Adds a progress bar `width` px wide; `value` is clamped to `0..=1`.
     pub fn add<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, value: f32, width: f32) -> NodeId {
         let h = (ui.env.font_px * 0.5).round().max(4.0);
         let width = ui.env.theme.space(width);
         ui.add_widget(parent, Style::leaf(), ProgressBar { value: value.clamp(0.0, 1.0) }, move |_| Size::new(width, h))
     }
 
+    /// Updates the progress of bar `id`; `value` is clamped to `0..=1`.
     pub fn set<Msg: 'static>(ui: &mut Ui<Msg>, id: NodeId, value: f32) {
         ui.replace_widget(id, ProgressBar { value: value.clamp(0.0, 1.0) });
     }

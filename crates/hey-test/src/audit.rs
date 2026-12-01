@@ -29,10 +29,13 @@ pub enum IssueKind {
 /// One finding, tied to a node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Issue {
+    /// What is wrong.
     pub kind: IssueKind,
     /// `A11yNode::id` of the offending node.
     pub node: u64,
+    /// Role of the offending node.
     pub role: Role,
+    /// Label of the offending node (may be empty).
     pub label: String,
 }
 

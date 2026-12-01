@@ -13,11 +13,15 @@ use hey_draw::{Glyph, GlyphRun};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Horizontal alignment of lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Align {
+    /// Left edge.
     #[default]
     Left,
+    /// Centred.
     Center,
+    /// Right edge.
     Right,
     /// Leading edge of the paragraph: left for LTR, right for RTL.
     Start,
@@ -25,18 +29,22 @@ pub enum Align {
     End,
 }
 
+/// How to lay out a text.
 #[derive(Clone, Debug)]
 pub struct TextStyle {
     /// Fallback chain: the first font that contains the character.
     pub chain: Vec<FontId>,
+    /// Font size in px.
     pub size_px: f32,
     /// Line spacing in px; `None` — from the first font's metrics.
     pub line_height: Option<f32>,
+    /// Horizontal alignment of lines.
     pub align: Align,
     /// Container width; `None` — unlimited.
     pub max_width: Option<f32>,
     /// Wrap by words (otherwise only at `\n`).
     pub wrap: bool,
+    /// Maximum number of lines; `None` means unlimited.
     pub max_lines: Option<usize>,
     /// When truncating by `max_lines`/width, replace the tail with "…".
     pub ellipsis: bool,
@@ -45,6 +53,7 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
+    /// Style with the given fallback chain and size: left-aligned, word wrap, no width limit.
     pub fn new(chain: Vec<FontId>, size_px: f32) -> Self {
         Self {
             chain,
@@ -60,12 +69,16 @@ impl TextStyle {
     }
 }
 
+/// A glyph positioned in a line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedGlyph {
+    /// Font of the glyph.
     pub font: FontId,
+    /// Glyph index in the font.
     pub id: u16,
     /// Pen X relative to the left edge of the layout.
     pub x: f32,
+    /// Horizontal advance in px.
     pub advance: f32,
     /// Byte offset of the character in the source text (for caret and hit-test).
     pub byte: usize,
@@ -76,9 +89,12 @@ pub struct PlacedGlyph {
     pub rtl: bool,
 }
 
+/// One laid-out line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
+    /// Glyphs in visual order.
     pub glyphs: Vec<PlacedGlyph>,
+    /// Width in px.
     pub width: f32,
     /// Baseline Y relative to the top of the layout.
     pub baseline: f32,
@@ -86,10 +102,14 @@ pub struct Line {
     pub rtl: bool,
 }
 
+/// A laid-out text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
+    /// Lines from top to bottom.
     pub lines: Vec<Line>,
+    /// Width of the widest line in px.
     pub width: f32,
+    /// Total height in px.
     pub height: f32,
     size_px: f32,
 }
@@ -256,6 +276,7 @@ fn reorder<T>(items: &mut [T], levels: &[Level]) {
     }
 }
 
+/// Shapes, wraps and aligns `text` with `style`.
 pub fn layout(fonts: &Fonts, text: &str, style: &TextStyle) -> Layout {
     let size = style.size_px;
     let limit = style.max_width.filter(|_| style.wrap).unwrap_or(f32::INFINITY);

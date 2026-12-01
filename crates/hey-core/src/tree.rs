@@ -10,6 +10,7 @@ struct Entry<T> {
     children: Vec<NodeId>,
 }
 
+/// Tree of `T` nodes on top of a generational [`Arena`]; children keep their insertion order.
 pub struct Tree<T> {
     arena: Arena<Entry<T>>,
 }
@@ -21,14 +22,17 @@ impl<T> Default for Tree<T> {
 }
 
 impl<T> Tree<T> {
+    /// Creates an empty tree.
     pub fn new() -> Self {
         Self { arena: Arena::new() }
     }
 
+    /// Number of nodes.
     pub fn len(&self) -> usize {
         self.arena.len()
     }
 
+    /// `true` when the tree has no nodes.
     pub fn is_empty(&self) -> bool {
         self.arena.is_empty()
     }
@@ -48,22 +52,27 @@ impl<T> Tree<T> {
         Some(id)
     }
 
+    /// `true` when `id` refers to a live node.
     pub fn contains(&self, id: NodeId) -> bool {
         self.arena.contains(id)
     }
 
+    /// The value of node `id`.
     pub fn get(&self, id: NodeId) -> Option<&T> {
         self.arena.get(id).map(|e| &e.value)
     }
 
+    /// Mutable access to the value of node `id`.
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut T> {
         self.arena.get_mut(id).map(|e| &mut e.value)
     }
 
+    /// Parent of `id`; `None` for a root or an unknown id.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.arena.get(id)?.parent
     }
 
+    /// Children of `id` in order; empty for an unknown id.
     pub fn children(&self, id: NodeId) -> &[NodeId] {
         self.arena.get(id).map_or(&[], |e| e.children.as_slice())
     }
@@ -106,6 +115,7 @@ impl<T> Tree<T> {
     }
 }
 
+/// Iterator returned by [`Tree::dfs`].
 pub struct Dfs<'a, T> {
     tree: &'a Tree<T>,
     stack: Vec<NodeId>,

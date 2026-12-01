@@ -50,6 +50,7 @@ fn offset(a: Align, free: f32) -> f32 {
 }
 
 impl LayoutTree {
+    /// Creates a tree whose root has the given style.
     pub fn new(root: Style) -> Self {
         let mut tree = Tree::new();
         let root = tree
@@ -58,10 +59,12 @@ impl LayoutTree {
         Self { tree, root, cache: RefCell::new(HashMap::new()), dirty: true, viewport: None, direction: Direction::Ltr }
     }
 
+    /// The root node.
     pub fn root(&self) -> NodeId {
         self.root
     }
 
+    /// Adds a node under `parent`; `None` if `parent` does not exist.
     pub fn add(&mut self, parent: NodeId, style: Style) -> Option<NodeId> {
         self.dirty = true;
         self.tree
@@ -73,6 +76,7 @@ impl LayoutTree {
         self.dirty = true;
     }
 
+    /// Removes a node and its subtree.
     pub fn remove(&mut self, id: NodeId) {
         self.dirty = true;
         self.tree.remove_subtree(id);
@@ -84,6 +88,7 @@ impl LayoutTree {
         self.tree.reorder_children(parent, order)
     }
 
+    /// Replaces the style of a node.
     pub fn set_style(&mut self, id: NodeId, style: Style) {
         self.dirty = true;
         if let Some(n) = self.tree.get_mut(id) {
@@ -91,6 +96,7 @@ impl LayoutTree {
         }
     }
 
+    /// Style of a node.
     pub fn style(&self, id: NodeId) -> Option<&Style> {
         self.tree.get(id).map(|n| &n.style)
     }
@@ -184,6 +190,7 @@ impl LayoutTree {
         self.tree.get(id).map(|n| n.rect).unwrap_or_default()
     }
 
+    /// Children of a node, in order.
     pub fn children(&self, id: NodeId) -> &[NodeId] {
         self.tree.children(id)
     }
@@ -202,6 +209,7 @@ impl LayoutTree {
         }
     }
 
+    /// Direction of the whole tree.
     pub fn direction(&self) -> Direction {
         self.direction
     }
@@ -218,6 +226,7 @@ impl LayoutTree {
         self.direction
     }
 
+    /// Lays the tree out in a `viewport` of physical pixels. Does nothing when nothing changed since the last call.
     pub fn compute(&mut self, viewport: Size) {
         if !self.dirty && self.viewport == Some(viewport) {
             return;

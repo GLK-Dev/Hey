@@ -36,6 +36,7 @@ impl<Msg: 'static> View<Msg> {
         View { key: key.into(), kind: Kind::Leaf { hash: h.finish() | 1, build: Box::new(build) }, morph: false }
     }
 
+    /// Layout container with `style` around `children`.
     pub fn container(key: impl Into<Key>, style: Style, children: Vec<View<Msg>>) -> Self {
         View { key: key.into(), kind: Kind::Container { style, children }, morph: false }
     }

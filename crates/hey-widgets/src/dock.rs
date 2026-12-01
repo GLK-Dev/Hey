@@ -35,9 +35,23 @@ pub enum DropZone {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DockNode {
     /// Two children side by side (`Row`) or stacked (`Column`); `ratio` is the first child's share.
-    Split { axis: Axis, ratio: f32, first: Box<DockNode>, second: Box<DockNode> },
+    Split {
+        /// Direction of the split.
+        axis: Axis,
+        /// Share of the first child, `0.1..=0.9`.
+        ratio: f32,
+        /// Left or top child.
+        first: Box<DockNode>,
+        /// Right or bottom child.
+        second: Box<DockNode>,
+    },
     /// Tabbed panels, one visible.
-    Group { panels: Vec<PanelId>, active: usize },
+    Group {
+        /// Panels in tab order.
+        panels: Vec<PanelId>,
+        /// Index of the visible panel.
+        active: usize,
+    },
 }
 
 enum Removed {

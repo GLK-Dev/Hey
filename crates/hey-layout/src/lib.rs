@@ -3,6 +3,8 @@
 //! All sizes are physical pixels (ADR-3). Resulting rectangles are absolute
 //! (in root coordinates) and snapped to whole pixels.
 
+#![warn(missing_docs)]
+
 mod style;
 mod tree;
 

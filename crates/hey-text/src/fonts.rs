@@ -19,28 +19,38 @@ pub struct GlyphBitmap {
     pub xmin: i32,
     /// Offset of the bottom edge from the baseline upwards (as in fontdue).
     pub ymin: i32,
+    /// Width in pixels.
     pub w: u32,
+    /// Height in pixels.
     pub h: u32,
+    /// Coverage bytes.
     pub data: Vec<u8>,
 }
 
+/// Vertical metrics of a font at a size, in px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LineMetrics {
+    /// Height above the baseline.
     pub ascent: f32,
     /// Negative value (downwards from the baseline).
     pub descent: f32,
+    /// Extra space between lines.
     pub line_gap: f32,
 }
 
 impl LineMetrics {
+    /// Distance between consecutive baselines.
     pub fn height(&self) -> f32 {
         self.ascent - self.descent + self.line_gap
     }
 }
 
+/// Error loading a font.
 #[derive(Debug)]
 pub enum FontError {
+    /// The font file could not be read.
     Io(std::io::Error),
+    /// The font data is invalid.
     Parse(&'static str),
 }
 
@@ -155,6 +165,7 @@ struct Slot {
 /// A cached colour raster; `None` records a glyph without colour data.
 type ColorEntry = Option<Arc<GlyphImage>>;
 
+/// Font collection: loading, fallback, shaping and cached glyph rasters.
 #[derive(Default)]
 pub struct Fonts {
     slots: Vec<Slot>,
@@ -164,16 +175,19 @@ pub struct Fonts {
 }
 
 impl Fonts {
+    /// Empty collection.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Adds a font from memory and returns its id.
     pub fn add_bytes(&mut self, data: &[u8]) -> Result<FontId, FontError> {
         let face = Face::parse(data)?;
         self.slots.push(Slot { face: OnceLock::from(Some(face)), path: None });
         Ok((self.slots.len() - 1) as FontId)
     }
 
+    /// Adds a font from a file and returns its id.
     pub fn add_file(&mut self, path: impl AsRef<Path>) -> Result<FontId, FontError> {
         let data = std::fs::read(path).map_err(FontError::Io)?;
         self.add_bytes(&data)
@@ -216,10 +230,12 @@ impl Fonts {
         system_fallback_paths().into_iter().map(|p| self.add_lazy(p)).collect()
     }
 
+    /// Number of fonts.
     pub fn len(&self) -> usize {
         self.slots.len()
     }
 
+    /// `true` when no font is loaded.
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
@@ -282,6 +298,7 @@ impl Fonts {
         Some(glyphs)
     }
 
+    /// Horizontal advance of `glyph` at `size_px`, in px.
     pub fn advance(&self, font: FontId, glyph: u16, size_px: f32) -> f32 {
         let Some(face) = self.face(font) else { return 0.0 };
         if face.variations.is_empty() {
@@ -293,6 +310,7 @@ impl Fonts {
             .unwrap_or(0.0)
     }
 
+    /// Vertical metrics of `font` at `size_px` (a fallback estimate when the font is missing).
     pub fn line_metrics(&self, font: FontId, size_px: f32) -> LineMetrics {
         match self.face(font).and_then(|f| f.font.horizontal_line_metrics(size_px)) {
             Some(m) => LineMetrics { ascent: m.ascent, descent: m.descent, line_gap: m.line_gap },

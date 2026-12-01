@@ -14,7 +14,9 @@ pub const LINE_PX: f32 = 40.0;
 /// Input state between events: cursor position, modifiers and the window scale factor.
 #[derive(Default)]
 pub struct InputState {
+    /// Cursor position in logical pixels.
     pub pos: Point,
+    /// Keyboard modifiers currently held.
     pub mods: Modifiers,
     /// Device pixels per logical pixel; wheel line steps are `LINE_PX` logical px. 0 is treated as 1.
     pub scale: f64,
@@ -52,6 +54,7 @@ pub fn printable(text: &str, m: Modifiers) -> Option<String> {
 }
 
 impl InputState {
+    /// Translates a winit window event into zero or more UI events, updating the state.
     pub fn translate(&mut self, ev: &WindowEvent) -> Vec<UiEvent> {
         match ev {
             WindowEvent::CursorMoved { position, .. } => {

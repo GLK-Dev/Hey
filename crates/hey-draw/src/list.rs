@@ -1,14 +1,23 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+//! The display list: an ordered sequence of draw commands with validation and statistics.
+
 use crate::cmd::DrawCmd;
 use hey_core::Rect;
 
+/// Structural error found by [`DisplayList::validate`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListError {
     /// `ClipPop` without a matching `ClipPush` at position `index`.
-    UnmatchedPop { index: usize },
+    UnmatchedPop {
+        /// Index of the offending `ClipPop`.
+        index: usize,
+    },
     /// Unclosed `ClipPush` left at the end of the list.
-    UnclosedPush { count: usize },
+    UnclosedPush {
+        /// Number of pushes left open.
+        count: usize,
+    },
 }
 
 /// Per-kind command counts of a [`DisplayList`] (see [`DisplayList::counts`]).
@@ -37,20 +46,24 @@ impl CmdCounts {
     }
 }
 
+/// Ordered draw commands for one frame, painted back to front.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DisplayList {
     cmds: Vec<DrawCmd>,
 }
 
 impl DisplayList {
+    /// Creates an empty list.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Appends a command.
     pub fn push(&mut self, cmd: DrawCmd) {
         self.cmds.push(cmd);
     }
 
+    /// Removes all commands, keeping the allocation.
     pub fn clear(&mut self) {
         self.cmds.clear();
     }
@@ -242,10 +255,12 @@ impl DisplayList {
         out
     }
 
+    /// The commands in painting order.
     pub fn cmds(&self) -> &[DrawCmd] {
         &self.cmds
     }
 
+    /// Number of commands.
     pub fn len(&self) -> usize {
         self.cmds.len()
     }
@@ -270,6 +285,7 @@ impl DisplayList {
         n
     }
 
+    /// `true` when the list has no commands.
     pub fn is_empty(&self) -> bool {
         self.cmds.is_empty()
     }

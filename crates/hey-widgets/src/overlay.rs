@@ -144,6 +144,7 @@ pub struct Dropdown<Msg> {
 }
 
 impl<Msg: 'static> Dropdown<Msg> {
+    /// Adds a drop-down with `items` and `selected` shown; `on_select` gets the chosen index.
     pub fn add(
         ui: &mut Ui<Msg>,
         parent: NodeId,
@@ -273,6 +274,7 @@ pub struct Modal<Msg> {
 }
 
 impl<Msg: 'static> Modal<Msg> {
+    /// Opens a modal with `title`, `message` and `buttons`; `on_choose` gets the pressed button index.
     pub fn open(ui: &mut Ui<Msg>, title: &str, message: &str, buttons: Vec<String>, on_choose: Callback<Msg, usize>) -> OverlayId {
         let env = ui.env.clone();
         let t = &env.theme;

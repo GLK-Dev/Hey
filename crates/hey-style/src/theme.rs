@@ -7,13 +7,17 @@ use std::collections::HashMap;
 
 const THEMES_JSON: &str = include_str!("../assets/themes.json");
 
+/// Error loading or parsing a theme.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ThemeError {
     /// The theme file could not be read.
     Io(String),
+    /// The theme JSON is malformed.
     Json(String),
+    /// A required field is absent.
     Missing(String),
+    /// A colour value could not be parsed.
     BadColor(String),
 }
 
@@ -29,14 +33,18 @@ impl std::fmt::Display for ThemeError {
 }
 impl std::error::Error for ThemeError {}
 
+/// Spacing density of the UI.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Density {
+    /// Default spacing.
     #[default]
     Normal,
+    /// Tighter spacing (80 %).
     Compact,
 }
 
 impl Density {
+    /// Multiplier for sizes and paddings.
     pub fn scale(self) -> f32 {
         match self {
             Density::Normal => 1.0,
@@ -49,35 +57,60 @@ impl Density {
 /// (`primaryFill`, `bevelLight`, …) live in `extra`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
+    /// Window background behind everything.
     pub desktop: Color,
+    /// Darker variant of `desktop`.
     pub desktop_deep: Color,
+    /// Panel and toolbar background.
     pub panel: Color,
+    /// Background of document and editing areas.
     pub document: Color,
+    /// Resting control background.
     pub control: Color,
+    /// Control background under the pointer.
     pub control_hover: Color,
+    /// Borders and separators.
     pub line: Color,
+    /// Background of inactive tabs.
     pub tab_inactive: Color,
+    /// Accent colour (primary actions, highlights).
     pub accent: Color,
+    /// Darker accent (pressed state).
     pub accent_dark: Color,
+    /// Text and icons on the accent.
     pub on_accent: Color,
+    /// Focus ring.
     pub focus: Color,
+    /// Main text.
     pub text: Color,
+    /// Secondary text.
     pub text_muted: Color,
+    /// Text of disabled controls.
     pub text_disabled: Color,
+    /// Success state.
     pub success: Color,
+    /// Warning state.
     pub warning: Color,
+    /// Error state.
     pub error: Color,
+    /// Media and preview backgrounds.
     pub media: Color,
+    /// Selection background.
     pub selection: Color,
+    /// Text on the selection.
     pub on_selection: Color,
+    /// Theme-specific tokens by name.
     pub extra: HashMap<String, Color>,
 }
 
 /// System appearance preferences that influence theme selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Appearance {
+    /// Dark colour scheme preferred.
     pub dark: bool,
+    /// High contrast preferred.
     pub high_contrast: bool,
+    /// Animations should be minimised.
     pub reduce_motion: bool,
     /// System text scale in percent (100 = no scaling); clamped to 50..=400 when applied.
     pub text_scale: u16,
@@ -89,26 +122,42 @@ impl Default for Appearance {
     }
 }
 
+/// A complete theme: palette, shapes, motion, fonts and density.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    /// Stable identifier.
     pub id: String,
+    /// Display name.
     pub name: String,
     /// `flat` / `outline` / `bevel` — control style.
     pub control_style: String,
+    /// Colours.
     pub palette: Palette,
     /// Bevel sizes (small, medium, large) in physical px at Normal density.
     pub chamfer: [f32; 3],
+    /// Width of the focus ring in physical px.
     pub focus_width: f32,
+    /// Gap between a control and its focus ring in physical px.
     pub focus_offset: f32,
+    /// Duration of quick transitions (hover) in ms.
     pub fast_ms: f32,
+    /// Duration of regular transitions in ms.
     pub base_ms: f32,
+    /// Duration of window transitions in ms.
     pub window_ms: f32,
+    /// Timing curve of transitions.
     pub easing: Easing,
+    /// UI font families, in fallback order.
     pub font_ui: Vec<String>,
+    /// Monospace font family.
     pub font_mono: String,
+    /// Terminal background.
     pub terminal_bg: Color,
+    /// Terminal cursor colour.
     pub terminal_cursor: Color,
+    /// The 16 ANSI terminal colours.
     pub ansi: [Color; 16],
+    /// Spacing density.
     pub density: Density,
     /// User text scale factor (1.0 = none); multiplies sizes and paddings together with the density.
     pub text_scale: f32,
@@ -364,17 +413,21 @@ impl Theme {
         self.space(14.0)
     }
 
+    /// This theme with `Density::Compact`.
     pub fn compact(mut self) -> Theme {
         self.density = Density::Compact;
         self
     }
 
+    /// Small bevel size at the current density.
     pub fn chamfer_small(&self) -> f32 {
         self.chamfer[0] * self.density.scale()
     }
+    /// Medium bevel size at the current density.
     pub fn chamfer_medium(&self) -> f32 {
         self.chamfer[1] * self.density.scale()
     }
+    /// Large bevel size at the current density.
     pub fn chamfer_large(&self) -> f32 {
         self.chamfer[2] * self.density.scale()
     }

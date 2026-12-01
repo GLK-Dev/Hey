@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+//! Draw commands and their parameters: rectangles, borders, shadows, materials, text and images.
+
 use hey_core::{Color, Point, Rect};
 
 /// Border; centered on the rectangle edge (ADR rule).

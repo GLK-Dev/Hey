@@ -8,6 +8,7 @@ use hey_text::Clipboard;
 pub struct SystemClipboard(Option<arboard::Clipboard>);
 
 impl SystemClipboard {
+    /// Connects to the system clipboard (or a no-op one when it is unavailable).
     pub fn new() -> Self {
         SystemClipboard(arboard::Clipboard::new().ok())
     }

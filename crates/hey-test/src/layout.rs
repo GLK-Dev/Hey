@@ -22,10 +22,13 @@ pub enum LayoutIssueKind {
 /// One finding, tied to a node (and the sibling it collides with, for overlaps).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutIssue {
+    /// What is wrong.
     pub kind: LayoutIssueKind,
+    /// The offending node.
     pub node: NodeId,
     /// The other sibling for [`LayoutIssueKind::Overlap`].
     pub other: Option<NodeId>,
+    /// Layout rect of the offending node.
     pub rect: Rect,
 }
 

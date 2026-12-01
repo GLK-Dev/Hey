@@ -11,20 +11,24 @@ struct Slot {
     touched: bool,
 }
 
+/// Per-widget local state, keyed by [`Key`] and kept across frames while the widget stays alive.
 #[derive(Default)]
 pub struct WidgetStateStore {
     map: HashMap<Key, Slot>,
 }
 
 impl WidgetStateStore {
+    /// Creates an empty store.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Number of stored states.
     pub fn len(&self) -> usize {
         self.map.len()
     }
 
+    /// `true` when no state is stored.
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
@@ -39,10 +43,12 @@ impl WidgetStateStore {
         slot.value.downcast_mut::<T>().expect("type checked above")
     }
 
+    /// State under `key` if it exists and has type `T`.
     pub fn get<T: Any>(&self, key: &Key) -> Option<&T> {
         self.map.get(key)?.value.downcast_ref()
     }
 
+    /// Removes the state under `key`; `true` if there was one.
     pub fn remove(&mut self, key: &Key) -> bool {
         self.map.remove(key).is_some()
     }

@@ -1,20 +1,29 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+//! sRGB colour with 8-bit channels.
+
 /// RGBA color, 8 bits per channel, not premultiplied.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Color {
+    /// Red channel.
     pub r: u8,
+    /// Green channel.
     pub g: u8,
+    /// Blue channel.
     pub b: u8,
+    /// Alpha channel (0 = transparent, 255 = opaque).
     pub a: u8,
 }
 
 impl Color {
+    /// Fully transparent black.
     pub const TRANSPARENT: Color = Color::rgba(0, 0, 0, 0);
 
+    /// Opaque colour from red, green and blue.
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
+    /// Colour from red, green, blue and alpha.
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
@@ -32,6 +41,7 @@ impl Color {
         let a = if s.len() == 8 { ch(6)? } else { 255 };
         Some(Self::rgba(ch(0)?, ch(2)?, ch(4)?, a))
     }
+    /// The same colour with alpha replaced by `a`.
     pub const fn with_alpha(self, a: u8) -> Self {
         Self { a, ..self }
     }

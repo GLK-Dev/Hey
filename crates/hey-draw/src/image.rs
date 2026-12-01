@@ -8,17 +8,22 @@ use crate::ImageId;
 /// Decoded bitmap, straight (non-premultiplied) alpha, row-major, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
+    /// Pixels, 4 bytes per pixel (RGBA), `width * height * 4` bytes.
     pub rgba: Vec<u8>,
 }
 
+/// Append-only registry of images addressed by [`ImageId`].
 #[derive(Clone, Debug, Default)]
 pub struct ImageStore {
     images: Vec<Image>,
 }
 
 impl ImageStore {
+    /// Creates an empty store.
     pub fn new() -> Self {
         Self::default()
     }
@@ -32,14 +37,17 @@ impl ImageStore {
         Some(ImageId(self.images.len() as u32 - 1))
     }
 
+    /// The image for `id`, if registered.
     pub fn get(&self, id: ImageId) -> Option<&Image> {
         self.images.get(id.0 as usize)
     }
 
+    /// Number of registered images.
     pub fn len(&self) -> usize {
         self.images.len()
     }
 
+    /// `true` when no image is registered.
     pub fn is_empty(&self) -> bool {
         self.images.is_empty()
     }

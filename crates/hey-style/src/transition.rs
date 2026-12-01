@@ -2,10 +2,14 @@
 
 use hey_core::{Color, Oklch};
 
+/// Timing curve of a transition.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Easing {
+    /// Constant speed.
     Linear,
+    /// Fast start, slow end.
     EaseOut,
+    /// Slow start and end.
     EaseInOut,
     /// CSS-compatible cubic Bezier curve `cubic-bezier(x1,y1,x2,y2)`.
     Bezier(f32, f32, f32, f32),
@@ -15,6 +19,7 @@ impl Easing {
     /// The theme uses `cubic-bezier(.2,.8,.2,1)`.
     pub const THEME: Easing = Easing::Bezier(0.2, 0.8, 0.2, 1.0);
 
+    /// Parses a CSS timing function: `linear`, `ease-out`, `ease-in-out` or `cubic-bezier(x1,y1,x2,y2)`.
     pub fn parse(s: &str) -> Option<Easing> {
         let s = s.trim();
         match s {
@@ -58,6 +63,7 @@ impl Easing {
 
 /// Values that can be interpolated between.
 pub trait Lerp: Copy {
+    /// Value between `self` (at `t = 0`) and `to` (at `t = 1`).
     fn lerp(self, to: Self, t: f32) -> Self;
 }
 impl Lerp for f32 {
@@ -83,15 +89,18 @@ pub struct Transition<T: Lerp> {
 }
 
 impl<T: Lerp> Transition<T> {
+    /// Settled at `v`; later changes take `duration_ms` along `easing`.
     pub fn new(v: T, duration_ms: f32, easing: Easing) -> Self {
         Self { from: v, to: v, elapsed_ms: duration_ms, duration_ms, easing }
     }
+    /// Current (eased) value.
     pub fn value(&self) -> T {
         if self.duration_ms <= 0.0 || self.elapsed_ms >= self.duration_ms {
             return self.to;
         }
         self.from.lerp(self.to, self.easing.apply(self.elapsed_ms / self.duration_ms))
     }
+    /// Value the transition is heading to.
     pub fn target(&self) -> T {
         self.to
     }
@@ -107,9 +116,11 @@ impl<T: Lerp> Transition<T> {
         self.to = v;
         self.elapsed_ms = self.duration_ms;
     }
+    /// Advances time by `dt_ms` milliseconds.
     pub fn tick(&mut self, dt_ms: f32) {
         self.elapsed_ms = (self.elapsed_ms + dt_ms).min(self.duration_ms);
     }
+    /// `true` until the target is reached.
     pub fn is_running(&self) -> bool {
         self.elapsed_ms < self.duration_ms
     }

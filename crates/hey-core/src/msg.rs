@@ -24,9 +24,11 @@ impl<Msg> Default for MsgSink<Msg> {
 }
 
 impl<Msg> MsgSink<Msg> {
+    /// Creates an empty sink.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Queues a message.
     pub fn send(&self, m: Msg) {
         self.queue.borrow_mut().push_back(m);
     }
@@ -34,6 +36,7 @@ impl<Msg> MsgSink<Msg> {
     pub fn drain(&self) -> Vec<Msg> {
         self.queue.borrow_mut().drain(..).collect()
     }
+    /// `true` when no messages are queued.
     pub fn is_empty(&self) -> bool {
         self.queue.borrow().is_empty()
     }
@@ -51,12 +54,15 @@ impl<Msg, A> Clone for Callback<Msg, A> {
 }
 
 impl<Msg, A> Callback<Msg, A> {
+    /// Wraps a closure that maps the event argument to a message.
     pub fn new(f: impl Fn(A) -> Msg + 'static) -> Self {
         Self { f: Rc::new(f) }
     }
+    /// Maps `arg` to a message.
     pub fn call(&self, arg: A) -> Msg {
         (self.f)(arg)
     }
+    /// Maps `arg` to a message and sends it to `sink`.
     pub fn emit(&self, sink: &MsgSink<Msg>, arg: A) {
         sink.send(self.call(arg));
     }

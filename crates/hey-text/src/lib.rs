@@ -2,6 +2,8 @@
 
 //! hey-text: fonts, text layout and editing (independent of the UI).
 
+#![warn(missing_docs)]
+
 /// Bundled default font: Onest variable font (SIL OFL 1.1, see `assets/OFL.txt`).
 pub const DEFAULT_FONT: &[u8] = include_bytes!("../assets/Onest-VF.ttf");
 

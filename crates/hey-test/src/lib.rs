@@ -12,6 +12,8 @@
 //! h.screenshot(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"), "after_undo");
 //! ```
 
+#![warn(missing_docs)]
+
 mod app;
 mod audit;
 mod layout;
@@ -28,7 +30,9 @@ pub struct ReplayMismatch {
     pub entry: usize,
     /// Recording timestamp in milliseconds.
     pub ms: u64,
+    /// Recorded frame hash.
     pub expected: u64,
+    /// Frame hash produced by the replay.
     pub actual: u64,
 }
 
@@ -56,8 +60,11 @@ use std::sync::Arc;
 
 /// A [`Ui`] plus a message sink, viewport and renderer.
 pub struct Harness<Msg: 'static> {
+    /// The UI under test.
     pub ui: Ui<Msg>,
+    /// Messages emitted by widget callbacks.
     pub sink: MsgSink<Msg>,
+    /// Viewport size in physical pixels.
     pub viewport: Size,
     fonts: Arc<Fonts>,
     clock_ms: u64,
@@ -70,6 +77,7 @@ impl<Msg: 'static> Harness<Msg> {
         Self::with_theme(Theme::dark(), width, height)
     }
 
+    /// Like [`Harness::new`] with an explicit theme.
     pub fn with_theme(theme: Theme, width: f32, height: f32) -> Self {
         let mut f = Fonts::new();
         let id = f.add_bytes(hey_text::DEFAULT_FONT).expect("bundled font");
@@ -218,20 +226,24 @@ impl<Msg: 'static> Harness<Msg> {
         self.click_at(Point::new(r.x + r.w * 0.5, r.y + r.h * 0.5));
     }
 
+    /// Moves the pointer to `pos` and clicks there.
     pub fn click_at(&mut self, pos: Point) {
         self.send(UiEvent::PointerMove { pos });
         self.send(UiEvent::PointerDown { pos, button: MouseButton::Left });
         self.send(UiEvent::PointerUp { pos, button: MouseButton::Left });
     }
 
+    /// Types `s` into the focused widget.
     pub fn type_text(&mut self, s: &str) {
         self.send(UiEvent::Text(s.into()));
     }
 
+    /// Presses key `code` with `mods`; `true` when the event was handled.
     pub fn key(&mut self, code: &str, mods: Modifiers) -> bool {
         self.send(UiEvent::KeyDown { code: code.into(), mods })
     }
 
+    /// Presses key `code` without modifiers; `true` when the event was handled.
     pub fn press(&mut self, code: &str) -> bool {
         self.key(code, Modifiers::default())
     }
@@ -247,10 +259,12 @@ impl<Msg: 'static> Harness<Msg> {
         self.key(code, mods)
     }
 
+    /// Platform undo shortcut (Ctrl+Z, or Cmd+Z on macOS).
     pub fn undo(&mut self) -> bool {
         self.command("z", false)
     }
 
+    /// Platform redo shortcut (Ctrl+Shift+Z, or Cmd+Shift+Z on macOS).
     pub fn redo(&mut self) -> bool {
         self.command("z", true)
     }

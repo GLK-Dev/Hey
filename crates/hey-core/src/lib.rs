@@ -3,6 +3,8 @@
 //! hey-core: base types with no OS or GPU dependencies.
 //! Coordinates are physical pixels (ADR-3).
 
+#![warn(missing_docs)]
+
 pub mod arena;
 pub mod color;
 pub mod event;

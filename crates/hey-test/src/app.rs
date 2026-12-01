@@ -56,6 +56,7 @@ impl<M: 'static, Msg: Send + 'static> TestApp<M, Msg> {
         self.timeout = timeout;
     }
 
+    /// The current model.
     pub fn model(&self) -> &M {
         self.rt.model()
     }
@@ -221,20 +222,24 @@ impl<M: 'static, Msg: Send + 'static> TestApp<M, Msg> {
         self.click_at(Point::new(r.x + r.w * 0.5, r.y + r.h * 0.5));
     }
 
+    /// Moves the pointer to `pos` and clicks there.
     pub fn click_at(&mut self, pos: Point) {
         self.send(UiEvent::PointerMove { pos });
         self.send(UiEvent::PointerDown { pos, button: MouseButton::Left });
         self.send(UiEvent::PointerUp { pos, button: MouseButton::Left });
     }
 
+    /// Types `s` into the focused widget.
     pub fn type_text(&mut self, s: &str) {
         self.send(UiEvent::Text(s.into()));
     }
 
+    /// Presses key `code` with `mods`; `true` when the event was handled.
     pub fn key(&mut self, code: &str, mods: Modifiers) -> bool {
         self.send(UiEvent::KeyDown { code: code.into(), mods })
     }
 
+    /// Presses key `code` without modifiers; `true` when the event was handled.
     pub fn press(&mut self, code: &str) -> bool {
         self.key(code, Modifiers::default())
     }

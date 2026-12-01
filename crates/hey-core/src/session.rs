@@ -38,6 +38,7 @@ pub enum Entry {
 /// A recorded session: entries with timestamps in milliseconds from the start.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recording {
+    /// Timestamped entries in recording order.
     pub entries: Vec<(u64, Entry)>,
 }
 
@@ -46,6 +47,7 @@ pub struct Recording {
 pub struct ParseError {
     /// 1-based line number.
     pub line: usize,
+    /// What went wrong.
     pub message: String,
 }
 
@@ -58,6 +60,7 @@ impl std::fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 impl Recording {
+    /// Creates an empty recording.
     pub fn new() -> Self {
         Self::default()
     }

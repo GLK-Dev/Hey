@@ -7,11 +7,15 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+/// System clipboard access for editing.
 pub trait Clipboard {
+    /// Current clipboard text, if any.
     fn get(&mut self) -> Option<String>;
+    /// Replaces the clipboard text.
     fn set(&mut self, text: String);
 }
 
+/// In-process clipboard (tests, headless use).
 #[derive(Default)]
 pub struct MemoryClipboard(pub Option<String>);
 
@@ -39,6 +43,7 @@ struct Snapshot {
     anchor: usize,
 }
 
+/// Text, caret, selection and undo history of an editable field.
 #[derive(Clone, Debug)]
 pub struct TextEditState {
     text: String,
@@ -63,12 +68,15 @@ impl TextEditState {
         Self { text, caret: end, anchor: end, undo: vec![], redo: vec![], last: None }
     }
 
+    /// The text.
     pub fn text(&self) -> &str {
         &self.text
     }
+    /// Caret byte offset.
     pub fn caret(&self) -> usize {
         self.caret
     }
+    /// Selection anchor byte offset (equals the caret when nothing is selected).
     pub fn anchor(&self) -> usize {
         self.anchor
     }
@@ -76,15 +84,19 @@ impl TextEditState {
     pub fn selection(&self) -> std::ops::Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
     }
+    /// `true` when a non-empty range is selected.
     pub fn has_selection(&self) -> bool {
         self.caret != self.anchor
     }
+    /// The selected text.
     pub fn selected_text(&self) -> &str {
         &self.text[self.selection()]
     }
+    /// `true` when there is something to undo.
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
+    /// `true` when there is something to redo.
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
@@ -100,34 +112,41 @@ impl TextEditState {
         self.last = None;
     }
 
+    /// Moves the caret one grapheme left (or to the selection start); `extend` keeps the anchor.
     pub fn move_left(&mut self, extend: bool) {
         let to = if self.has_selection() && !extend { self.selection().start } else { self.prev_grapheme(self.caret) };
         self.set_caret(to, extend);
     }
 
+    /// Moves the caret one grapheme right (or to the selection end); `extend` keeps the anchor.
     pub fn move_right(&mut self, extend: bool) {
         let to = if self.has_selection() && !extend { self.selection().end } else { self.next_grapheme(self.caret) };
         self.set_caret(to, extend);
     }
 
+    /// Moves the caret to the previous word start; `extend` keeps the anchor.
     pub fn move_word_left(&mut self, extend: bool) {
         let to = self.prev_word(self.caret);
         self.set_caret(to, extend);
     }
 
+    /// Moves the caret to the next word end; `extend` keeps the anchor.
     pub fn move_word_right(&mut self, extend: bool) {
         let to = self.next_word(self.caret);
         self.set_caret(to, extend);
     }
 
+    /// Moves the caret to the start of the text; `extend` keeps the anchor.
     pub fn home(&mut self, extend: bool) {
         self.set_caret(0, extend);
     }
 
+    /// Moves the caret to the end of the text; `extend` keeps the anchor.
     pub fn end(&mut self, extend: bool) {
         self.set_caret(self.text.len(), extend);
     }
 
+    /// Selects the whole text.
     pub fn select_all(&mut self) {
         self.anchor = 0;
         self.caret = self.text.len();
@@ -151,6 +170,7 @@ impl TextEditState {
 
     // ---------- editing ----------
 
+    /// Replaces the selection with `s` (typing; consecutive inserts undo together).
     pub fn insert(&mut self, s: &str) {
         if s.is_empty() && !self.has_selection() {
             return;
@@ -159,6 +179,7 @@ impl TextEditState {
         self.replace_selection(s);
     }
 
+    /// Deletes the selection or the grapheme before the caret.
     pub fn backspace(&mut self) {
         if !self.has_selection() {
             if self.caret == 0 {
@@ -172,6 +193,7 @@ impl TextEditState {
         self.replace_selection("");
     }
 
+    /// Deletes the selection or the grapheme after the caret.
     pub fn delete(&mut self) {
         if !self.has_selection() {
             if self.caret == self.text.len() {
@@ -185,6 +207,7 @@ impl TextEditState {
         self.replace_selection("");
     }
 
+    /// Deletes the selection or back to the previous word start.
     pub fn delete_word_left(&mut self) {
         if !self.has_selection() {
             if self.caret == 0 {
@@ -196,6 +219,7 @@ impl TextEditState {
         self.replace_selection("");
     }
 
+    /// Deletes the selection or forward to the next word end.
     pub fn delete_word_right(&mut self) {
         if !self.has_selection() {
             if self.caret == self.text.len() {
@@ -207,12 +231,14 @@ impl TextEditState {
         self.replace_selection("");
     }
 
+    /// Copies the selection to `cb`.
     pub fn copy(&self, cb: &mut dyn Clipboard) {
         if self.has_selection() {
             cb.set(self.selected_text().to_owned());
         }
     }
 
+    /// Copies the selection to `cb` and deletes it.
     pub fn cut(&mut self, cb: &mut dyn Clipboard) {
         if self.has_selection() {
             self.copy(cb);
@@ -221,6 +247,7 @@ impl TextEditState {
         }
     }
 
+    /// Replaces the selection with the clipboard text.
     pub fn paste(&mut self, cb: &mut dyn Clipboard) {
         if let Some(s) = cb.get() {
             self.checkpoint(EditKind::Other);
@@ -230,6 +257,7 @@ impl TextEditState {
 
     // ---------- undo / redo ----------
 
+    /// Undoes the last edit; `false` when there is nothing to undo.
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo.pop() else { return false };
         self.redo.push(self.snapshot());
@@ -237,6 +265,7 @@ impl TextEditState {
         true
     }
 
+    /// Redoes the last undone edit; `false` when there is nothing to redo.
     pub fn redo(&mut self) -> bool {
         let Some(next) = self.redo.pop() else { return false };
         self.undo.push(self.snapshot());

@@ -69,14 +69,19 @@ impl<Msg> MsgSender<Msg> {
 /// State of a background operation for displaying idle/loading/success/error.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum TaskState<T> {
+    /// Not started.
     #[default]
     Idle,
+    /// Running.
     Loading,
+    /// Finished with a value.
     Success(T),
+    /// Failed with a message.
     Error(String),
 }
 
 impl<T> TaskState<T> {
+    /// `Success` for `Ok`, `Error` with the error text for `Err`.
     pub fn from_result<E: std::fmt::Display>(r: Result<T, E>) -> Self {
         match r {
             Ok(v) => TaskState::Success(v),
@@ -84,6 +89,7 @@ impl<T> TaskState<T> {
         }
     }
 
+    /// `true` while the operation runs.
     pub fn is_loading(&self) -> bool {
         matches!(self, TaskState::Loading)
     }
@@ -97,6 +103,7 @@ type StreamJob<Msg> = Box<dyn FnOnce(MsgSender<Msg>) + Send>;
 
 /// Side effect returned from `update`.
 pub enum Command<Msg> {
+    /// No effect.
     None,
     /// Send a message right away (after the current pass).
     Msg(Msg),
@@ -106,6 +113,7 @@ pub enum Command<Msg> {
     Stream(StreamJob<Msg>),
     /// Deliver the message once the duration has passed (a one-shot timer on the UI thread).
     After(Duration, Msg),
+    /// Run several commands.
     Batch(Vec<Command<Msg>>),
     /// Open an extra window; its content comes from `App::window_view`. Ignored for
     /// `MAIN_WINDOW`, a key that is already open, or when no window view is set.
@@ -115,10 +123,12 @@ pub enum Command<Msg> {
 }
 
 impl<Msg: Send + 'static> Command<Msg> {
+    /// No effect.
     pub fn none() -> Self {
         Command::None
     }
 
+    /// Send `m` right away.
     pub fn msg(m: Msg) -> Self {
         Command::Msg(m)
     }
@@ -149,6 +159,7 @@ impl<Msg: Send + 'static> Command<Msg> {
         Command::CloseWindow(key)
     }
 
+    /// Run all `cmds`.
     pub fn batch(cmds: impl IntoIterator<Item = Command<Msg>>) -> Self {
         Command::Batch(cmds.into_iter().collect())
     }
@@ -246,6 +257,7 @@ impl<Msg> Timer<Msg> {
 }
 
 impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
+    /// App around `model`, with the default theme and window settings.
     pub fn new(model: M) -> Self {
         App {
             model,
@@ -313,11 +325,13 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         self
     }
 
+    /// Sets the message handler.
     pub fn update(mut self, f: impl FnMut(&mut M, Msg) -> Command<Msg> + 'static) -> Self {
         self.update = Some(Box::new(f));
         self
     }
 
+    /// Sets the view function.
     pub fn view(mut self, f: impl Fn(&M) -> Vec<View<Msg>> + 'static) -> Self {
         self.view = Some(Box::new(f));
         self
@@ -337,6 +351,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         self
     }
 
+    /// Sets the theme.
     pub fn theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
         self
@@ -373,6 +388,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         self
     }
 
+    /// Sets the main window settings.
     pub fn window(mut self, cfg: WindowConfig) -> Self {
         self.window = cfg;
         self
@@ -384,6 +400,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         self
     }
 
+    /// Sets the main window title.
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.window.title = title.into();
         self
@@ -466,6 +483,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         Ok(rt)
     }
 
+    /// Opens the window and runs the app until it closes.
     pub fn run(self) -> Result<(), Error> {
         let cfg = WindowConfig {
             title: self.window.title.clone(),
@@ -587,6 +605,7 @@ pub struct Runtime<M, Msg: Send + 'static> {
 }
 
 impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
+    /// The current model.
     pub fn model(&self) -> &M {
         &self.model
     }

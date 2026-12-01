@@ -3,6 +3,8 @@
 //! hey-widgets: widgets on top of the layout tree. Independent of window/GPU:
 //! input is `UiEvent`, output is `DisplayList` and app messages (MVU).
 
+#![warn(missing_docs)]
+
 mod a11y;
 mod canvas;
 mod clipboard;

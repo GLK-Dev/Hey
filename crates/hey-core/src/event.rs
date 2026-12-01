@@ -1,11 +1,15 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+//! Input events, keys, modifiers and cursor shapes, independent of the windowing backend.
+
 use crate::geom::Point;
 
 /// Node identifier for diffing between frames (local state is carried over by key).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
+    /// Numeric key, e.g. a list index or a record id.
     Index(u64),
+    /// Named key.
     Name(String),
 }
 
@@ -21,11 +25,16 @@ impl From<&str> for Key {
     }
 }
 
+/// State of the keyboard modifier keys.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Modifiers {
+    /// Shift is held.
     pub shift: bool,
+    /// Control is held.
     pub ctrl: bool,
+    /// Alt (Option on macOS) is held.
     pub alt: bool,
+    /// The logo key (Windows, Cmd on macOS) is held.
     pub logo: bool,
 }
 
@@ -40,6 +49,7 @@ impl Modifiers {
         self.word_for(cfg!(target_os = "macos"))
     }
 
+    /// [`Modifiers::command`] for an explicit platform: `mac` selects Cmd, otherwise Ctrl.
     pub fn command_for(&self, mac: bool) -> bool {
         if mac {
             self.logo
@@ -48,6 +58,7 @@ impl Modifiers {
         }
     }
 
+    /// [`Modifiers::word`] for an explicit platform: `mac` selects Option, otherwise Ctrl.
     pub fn word_for(&self, mac: bool) -> bool {
         if mac {
             self.alt
@@ -57,10 +68,14 @@ impl Modifiers {
     }
 }
 
+/// Mouse button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
+    /// Primary (usually left) button.
     Left,
+    /// Secondary (usually right) button.
     Right,
+    /// Middle button or wheel click.
     Middle,
 }
 
@@ -68,17 +83,26 @@ pub enum MouseButton {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum UiEvent {
+    /// The pointer moved.
     PointerMove {
+        /// Pointer position.
         pos: Point,
     },
+    /// A mouse button was pressed.
     PointerDown {
+        /// Pointer position.
         pos: Point,
+        /// The pressed button.
         button: MouseButton,
     },
+    /// A mouse button was released.
     PointerUp {
+        /// Pointer position.
         pos: Point,
+        /// The released button.
         button: MouseButton,
     },
+    /// The pointer left the window.
     PointerLeave,
     /// Wheel scroll. `pos` and the deltas are physical pixels; `Ui::event` divides them by the DPI scale.
     ///
@@ -87,32 +111,47 @@ pub enum UiEvent {
     /// To get the change of a scroll offset (positive = scroll down/right), use
     /// [`UiEvent::scroll_delta`], which negates both.
     Wheel {
+        /// Pointer position.
         pos: Point,
+        /// Horizontal delta.
         dx: f32,
+        /// Vertical delta.
         dy: f32,
     },
     /// `code` is the logical key name ("Enter", "ArrowLeft", "a").
     KeyDown {
+        /// Logical key name.
         code: String,
+        /// Modifiers held at the time of the event.
         mods: Modifiers,
     },
+    /// A key was released.
     KeyUp {
+        /// Logical key name.
         code: String,
+        /// Modifiers held at the time of the event.
         mods: Modifiers,
     },
     /// Entered text (already accounting for keyboard layout/IME).
     Text(String),
     /// IME composition in progress (not committed); an empty string clears it.
     Preedit(String),
+    /// The window gained (`true`) or lost (`false`) keyboard focus.
     FocusChanged(bool),
+    /// The window was resized.
     Resize {
+        /// New width in physical pixels.
         width: u32,
+        /// New height in physical pixels.
         height: u32,
     },
+    /// The DPI scale factor changed.
     ScaleFactor(f64),
     /// A file is hovering over the window (drag-and-drop), not yet dropped.
     FileHovered(std::path::PathBuf),
+    /// A file was dropped onto the window.
     FileDropped(std::path::PathBuf),
+    /// A hovered file left the window without being dropped.
     FileHoverCancelled,
 }
 
@@ -130,14 +169,18 @@ impl UiEvent {
 /// Mouse cursor shape over an element.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorIcon {
+    /// The platform's default arrow.
     #[default]
     Default,
     /// Clickable element.
     Pointer,
     /// Editable text.
     Text,
+    /// Action not available.
     NotAllowed,
+    /// Horizontal resize (left-right arrows).
     ResizeH,
+    /// Vertical resize (up-down arrows).
     ResizeV,
 }
 

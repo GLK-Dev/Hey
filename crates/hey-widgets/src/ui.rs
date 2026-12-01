@@ -18,8 +18,11 @@ mod inspect;
 
 /// Paint/measure context shared by all widgets.
 pub struct Env {
+    /// Active theme.
     pub theme: Theme,
+    /// Loaded fonts.
     pub fonts: std::sync::Arc<Fonts>,
+    /// Font fallback chain for UI text.
     pub chain: Vec<FontId>,
     /// Base font size (physical px).
     pub font_px: f32,
@@ -49,7 +52,9 @@ impl Env {
 
 /// Widget behavior. State (hover/pressed/focus/disabled) is kept by `Ui`.
 pub trait Widget<Msg> {
+    /// A node's behaviour: painting, input, focus and accessibility.
     fn paint(&self, env: &Env, rect: Rect, state: WidgetState, out: &mut DisplayList);
+    /// Paints the widget into `rect`.
     fn focusable(&self) -> bool {
         false
     }
@@ -100,6 +105,7 @@ pub trait Widget<Msg> {
     fn save_state(&self) -> Option<Box<dyn Any>> {
         None
     }
+    /// Restores state saved by [`save_state`](Widget::save_state) after a rebuild.
     fn load_state(&mut self, _state: Box<dyn Any>) {}
 }
 
@@ -107,11 +113,15 @@ pub trait Widget<Msg> {
 /// (dimmed, blocks everything else) or hint (takes no input).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverlayKind {
+    /// Anchored popup (menus, drop-down lists); closes on outside clicks.
     Popup,
+    /// Modal dialog; blocks input to the UI below.
     Modal,
+    /// Tooltip; does not take input.
     Tooltip,
 }
 
+/// Handle of an open overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverlayId(u32);
 
@@ -143,6 +153,7 @@ impl<Msg> Clone for Overlays<Msg> {
 }
 
 impl<Msg> Overlays<Msg> {
+    /// Queues an overlay of `kind` with `widget` at `rect`.
     pub fn open(&self, rect: Rect, widget: impl Widget<Msg> + 'static, kind: OverlayKind) -> OverlayId {
         let mut q = self.0.borrow_mut();
         let id = OverlayId(q.next);
@@ -150,9 +161,11 @@ impl<Msg> Overlays<Msg> {
         q.open.push(Overlay { id, widget: Box::new(widget), rect, kind, hover: false, pressed: false });
         id
     }
+    /// Queues closing overlay `id`.
     pub fn close(&self, id: OverlayId) {
         self.0.borrow_mut().close.push(Some(id));
     }
+    /// Queues closing the topmost overlay.
     pub fn close_top(&self) {
         self.0.borrow_mut().close.push(None);
     }
@@ -167,8 +180,11 @@ pub(crate) struct Node<Msg> {
     pub(crate) disabled: bool,
 }
 
+/// Retained widget tree: layout, painting, input routing, focus and overlays.
 pub struct Ui<Msg> {
+    /// Layout of the widget nodes.
     pub tree: LayoutTree,
+    /// Shared theme, fonts and sizes.
     pub env: Rc<Env>,
     sink: MsgSink<Msg>,
     pub(crate) nodes: HashMap<NodeId, Node<Msg>>,
@@ -239,6 +255,7 @@ impl<Msg: 'static> Ui<Msg> {
         self.sink.clone()
     }
 
+    /// UI with `theme` and fonts; widget callbacks send messages to `sink`.
     pub fn new(theme: Theme, fonts: std::sync::Arc<Fonts>, chain: Vec<FontId>, sink: MsgSink<Msg>) -> Self {
         let font_px = theme.font_px();
         Ui {
@@ -316,17 +333,20 @@ impl<Msg: 'static> Ui<Msg> {
         self.queue.clone()
     }
 
+    /// Opens an overlay of `kind` with `widget` at `rect`.
     pub fn open_overlay(&mut self, rect: Rect, widget: impl Widget<Msg> + 'static, kind: OverlayKind) -> OverlayId {
         let id = self.queue.open(rect, widget, kind);
         self.apply_queue();
         id
     }
 
+    /// Closes overlay `id`.
     pub fn close_overlay(&mut self, id: OverlayId) {
         self.queue.close(id);
         self.apply_queue();
     }
 
+    /// Number of open overlays.
     pub fn overlay_count(&self) -> usize {
         self.overlays.len()
     }
@@ -410,6 +430,7 @@ impl<Msg: 'static> Ui<Msg> {
         })
     }
 
+    /// The root node.
     pub fn root(&self) -> NodeId {
         self.tree.root()
     }
@@ -440,6 +461,7 @@ impl<Msg: 'static> Ui<Msg> {
         id
     }
 
+    /// Enables or disables node `id` (a disabled node ignores input and paints dimmed).
     pub fn set_disabled(&mut self, id: NodeId, disabled: bool) {
         if let Some(n) = self.nodes.get_mut(&id) {
             n.disabled = disabled;
@@ -527,6 +549,7 @@ impl<Msg: 'static> Ui<Msg> {
         Some(Rect::new(r.x * s, r.y * s, r.w * s, r.h * s))
     }
 
+    /// The focused node, if any.
     pub fn focused(&self) -> Option<NodeId> {
         self.focus
     }
@@ -540,6 +563,7 @@ impl<Msg: 'static> Ui<Msg> {
         }
     }
 
+    /// Removes keyboard focus.
     pub fn blur(&mut self) {
         self.focus = None;
     }
@@ -554,10 +578,12 @@ impl<Msg: 'static> Ui<Msg> {
         }
     }
 
+    /// The node under the pointer, if any.
     pub fn hovered(&self) -> Option<NodeId> {
         self.hover
     }
 
+    /// Visual state of node `id`: hover, press, focus, disabled.
     pub fn state_of(&self, id: NodeId) -> WidgetState {
         let mut s = WidgetState::NORMAL;
         s.set(WidgetState::HOVERED, self.hover == Some(id));
@@ -1204,6 +1230,7 @@ impl<Msg: 'static> Ui<Msg> {
         });
     }
 
+    /// Topmost node at `p`, if any.
     pub fn hit(&self, p: Point) -> Option<NodeId> {
         self.tree.hit_test(p)
     }

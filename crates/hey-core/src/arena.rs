@@ -2,9 +2,12 @@
 
 //! Generational arena (ADR-1, ADR-2): a stale `NodeId` never lands in someone else's slot.
 
+/// Handle to an arena slot: the slot index plus the generation it was issued for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId {
+    /// Slot index in the arena.
     pub index: u32,
+    /// Generation of the slot when the id was issued; bumped on every removal.
     pub generation: u32,
 }
 
@@ -13,6 +16,7 @@ enum Slot<T> {
     Free { generation: u32, next_free: Option<u32> },
 }
 
+/// Generational arena of `T` values addressed by [`NodeId`]; freed slots are reused.
 pub struct Arena<T> {
     slots: Vec<Slot<T>>,
     free_head: Option<u32>,
@@ -26,18 +30,22 @@ impl<T> Default for Arena<T> {
 }
 
 impl<T> Arena<T> {
+    /// Creates an empty arena.
     pub fn new() -> Self {
         Self { slots: Vec::new(), free_head: None, len: 0 }
     }
 
+    /// Number of live values.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// `true` when the arena holds no live values.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Stores `value`, reusing a free slot when one exists, and returns its id.
     pub fn insert(&mut self, value: T) -> NodeId {
         self.len += 1;
         if let Some(index) = self.free_head {
@@ -54,6 +62,7 @@ impl<T> Arena<T> {
         }
     }
 
+    /// Removes and returns the value for `id`; `None` if the id is stale or unknown.
     pub fn remove(&mut self, id: NodeId) -> Option<T> {
         match self.slots.get(id.index as usize)? {
             Slot::Occupied { generation, .. } if *generation == id.generation => {}
@@ -69,6 +78,7 @@ impl<T> Arena<T> {
         }
     }
 
+    /// The value for `id`, or `None` if the id is stale or unknown.
     pub fn get(&self, id: NodeId) -> Option<&T> {
         match self.slots.get(id.index as usize)? {
             Slot::Occupied { generation, value } if *generation == id.generation => Some(value),
@@ -76,6 +86,7 @@ impl<T> Arena<T> {
         }
     }
 
+    /// Mutable access to the value for `id`, or `None` if the id is stale or unknown.
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut T> {
         match self.slots.get_mut(id.index as usize)? {
             Slot::Occupied { generation, value } if *generation == id.generation => Some(value),
@@ -83,10 +94,12 @@ impl<T> Arena<T> {
         }
     }
 
+    /// `true` when `id` refers to a live value.
     pub fn contains(&self, id: NodeId) -> bool {
         self.get(id).is_some()
     }
 
+    /// Live values with their ids, in slot order.
     pub fn iter(&self) -> impl Iterator<Item = (NodeId, &T)> {
         self.slots.iter().enumerate().filter_map(|(i, s)| match s {
             Slot::Occupied { generation, value } => Some((NodeId { index: i as u32, generation: *generation }, value)),

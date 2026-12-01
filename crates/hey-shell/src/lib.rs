@@ -6,6 +6,8 @@
 //!
 //! All sizes are in physical pixels (ADR-3); `scale` is passed to the app for reference.
 
+#![warn(missing_docs)]
+
 mod a11y;
 mod app;
 mod clipboard;
@@ -108,6 +110,7 @@ pub trait ShellApp {
         Vec::new()
     }
 
+    /// Fills `list` with the frame for `viewport`.
     fn draw(&mut self, viewport: Viewport, list: &mut DisplayList);
 
     /// Normalized input event; return `true` to request a redraw.
@@ -205,10 +208,13 @@ fn cursor_icon(c: hey_core::CursorIcon) -> winit::window::CursorIcon {
     }
 }
 
+/// Main window settings.
 pub struct WindowConfig {
+    /// Window title.
     pub title: String,
     /// Logical size at creation.
     pub size: (f64, f64),
+    /// Background colour the frame is cleared to.
     pub clear: hey_core::Color,
     /// Wait for vertical sync on the GPU backend (`HEY_VSYNC=0|1` overrides).
     pub vsync: bool,
@@ -244,6 +250,7 @@ impl std::fmt::Debug for Waker {
     }
 }
 
+/// Opens the window and runs `app` until the window closes.
 pub fn run<A: ShellApp>(cfg: WindowConfig, mut app: A) -> Result<(), Error> {
     #[cfg(feature = "profiling")]
     {

@@ -20,18 +20,42 @@ use std::rc::Rc;
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanvasEvent {
     /// Pointer motion with no button held.
-    Hover { pos: Point },
+    Hover {
+        /// Pointer position, relative to the canvas.
+        pos: Point,
+    },
     /// Left button press; `clicks` is 1, 2, 3… for a series of quick presses.
-    Press { pos: Point, clicks: u32 },
+    Press {
+        /// Pointer position, relative to the canvas.
+        pos: Point,
+        /// Number of presses in the series.
+        clicks: u32,
+    },
     /// Pointer motion with the left button held (captured: may leave the canvas bounds).
-    Drag { pos: Point },
+    Drag {
+        /// Pointer position, relative to the canvas.
+        pos: Point,
+    },
     /// Press and release on the canvas.
-    Click { pos: Point },
+    Click {
+        /// Pointer position, relative to the canvas.
+        pos: Point,
+    },
     /// Mouse wheel in logical px with the winit sign (wheel down gives `dy < 0`; see
     /// `UiEvent::Wheel`). If the handler returns `None` the wheel scrolls the enclosing scroll view.
-    Wheel { dx: f32, dy: f32 },
+    Wheel {
+        /// Horizontal scroll in px.
+        dx: f32,
+        /// Vertical scroll in px.
+        dy: f32,
+    },
     /// Key press while the canvas is focused.
-    Key { code: String, mods: Modifiers },
+    Key {
+        /// Key code, as in `UiEvent::Key`.
+        code: String,
+        /// Held modifier keys.
+        mods: Modifiers,
+    },
     /// Committed text (keyboard or IME) while the canvas is focused.
     Text(String),
     /// IME composition in progress; an empty string clears it.
@@ -112,6 +136,7 @@ impl<Msg: 'static> Canvas<Msg> {
         self
     }
 
+    /// Sets the mouse cursor shown over the canvas.
     pub fn cursor(mut self, c: CursorIcon) -> Self {
         self.cursor = c;
         self

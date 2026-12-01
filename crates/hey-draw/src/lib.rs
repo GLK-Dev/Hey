@@ -2,6 +2,8 @@
 
 //! hey-draw: backend-independent list of draw commands (physical pixels).
 
+#![warn(missing_docs)]
+
 pub mod cmd;
 pub mod image;
 pub mod list;

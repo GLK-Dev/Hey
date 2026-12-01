@@ -26,6 +26,7 @@ pub struct Label {
 }
 
 impl Label {
+    /// Adds a text label under `parent`.
     pub fn add<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, text: &str) -> NodeId {
         let env = ui.env.clone();
         let t = text.to_string();
@@ -57,6 +58,7 @@ pub struct Icon {
 }
 
 impl Icon {
+    /// Adds the named icon `size` px square (scaled by the theme density).
     pub fn add<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, name: &str, size: f32) -> NodeId {
         let size = ui.env.theme.space(size);
         let mut style = Style::leaf();
@@ -89,6 +91,7 @@ pub struct Button<Msg> {
 }
 
 impl<Msg: 'static> Button<Msg> {
+    /// Adds a button; `on_click` fires on press and release or Enter/Space while focused.
     pub fn add(ui: &mut Ui<Msg>, parent: NodeId, label: &str, variant: Variant, on_click: Callback<Msg, ()>) -> NodeId {
         let env = ui.env.clone();
         let t = label.to_string();
@@ -130,6 +133,7 @@ impl<Msg> Widget<Msg> for Button<Msg> {
     }
 }
 
+/// Look of a [`Panel`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelKind {
     /// Regular panel.
@@ -149,8 +153,10 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// Border width in px.
     pub const BORDER: f32 = 1.0;
 
+    /// Adds a panel of `kind` with `style` (its padding grows by the border).
     pub fn add<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, mut style: Style, kind: PanelKind) -> NodeId {
         let b = Self::BORDER;
         let p = &mut style.padding;
@@ -206,6 +212,7 @@ fn tab_widths(env: &Env, labels: &[String]) -> Vec<f32> {
 }
 
 impl<Msg: 'static> Tabs<Msg> {
+    /// Adds a tab strip with `labels`; `on_change` gets the newly active index.
     pub fn add(ui: &mut Ui<Msg>, parent: NodeId, labels: &[&str], active: usize, on_change: Callback<Msg, usize>) -> NodeId {
         let env = ui.env.clone();
         let labels: Vec<String> = labels.iter().map(|s| s.to_string()).collect();
@@ -328,6 +335,7 @@ pub struct TextInput<Msg> {
 }
 
 impl<Msg: 'static> TextInput<Msg> {
+    /// Adds a single-line text field `width` px wide; `on_change` gets the new text.
     pub fn add(ui: &mut Ui<Msg>, parent: NodeId, text: &str, width: f32, on_change: Callback<Msg, String>) -> NodeId {
         Self::build(ui, parent, text, width, on_change, None)
     }

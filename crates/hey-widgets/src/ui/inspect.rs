@@ -33,6 +33,7 @@ impl<Msg: 'static> Ui<Msg> {
         changed
     }
 
+    /// Text of the status bar, if shown.
     pub fn note(&self) -> Option<&str> {
         self.note.as_deref()
     }
@@ -46,6 +47,7 @@ impl<Msg: 'static> Ui<Msg> {
         push_text(&env, text, Point::new(r.x + 8.0, r.y + 6.0), env.theme.palette.text, out);
     }
 
+    /// `true` while the layout inspector is on.
     pub fn inspector_enabled(&self) -> bool {
         self.inspector.is_some()
     }
