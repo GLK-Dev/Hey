@@ -19,6 +19,7 @@ hey-core ← hey-layout, hey-style, hey-text, hey-draw ← hey-widgets ← hey-s
 | `hey-widgets` | `Ui<Msg>`, widgets, `View` + reconcile, focus, overlays (Menu/Modal/Tooltip/Dropdown), clipboard |
 | `hey-render-cpu` | `CpuRenderer`: rasterizes a `DisplayList` into a `Framebuffer`, the reference for golden tests |
 | `hey-shell` | winit + softbuffer window, input normalization, `App`/`Command`/`TaskState`, dialogs (rfd), system clipboard |
+| `hey-agent` | Semantic UI tree, embedded JSON-RPC 2.0 MCP server, declarative Generative UI (`UiPatch`/`GenerativeDeck`), self-healing session tests |
 
 Rule: `core`, `layout`, `draw` and `widgets` do not depend on `winit`, `wgpu` or rasterizers. The platform is attached only in `hey-shell`.
 

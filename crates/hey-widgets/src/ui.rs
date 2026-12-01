@@ -399,6 +399,21 @@ impl<Msg: 'static> Ui<Msg> {
         (v >> 63 == 0).then_some(NodeId { index: v as u32, generation: (v >> 32) as u32 })
     }
 
+    /// Converts an [`A11yNode::id`] back to its tree [`NodeId`] (`None` for overlay nodes).
+    pub fn a11y_to_node(id: u64) -> Option<NodeId> {
+        Self::a11y_node_id(id)
+    }
+
+    /// Reconciliation [`Key`](hey_core::Key) of `id`, if it was created via [`reconcile`](Self::reconcile).
+    pub fn key_of(&self, id: NodeId) -> Option<&hey_core::Key> {
+        self.keys.get(&id).map(|(k, _)| k)
+    }
+
+    /// Finds a live [`NodeId`] by its reconciliation [`Key`](hey_core::Key).
+    pub fn node_by_key(&self, key: &hey_core::Key) -> Option<NodeId> {
+        self.keys.iter().find_map(|(&id, (k, _))| (k == key).then_some(id))
+    }
+
     /// Snapshot of the accessibility tree (positions as of the last layout).
     /// Layout nodes without a widget description become `Role::Generic` containers; overlays hang off the root.
     pub fn a11y_tree(&self) -> A11yTree {

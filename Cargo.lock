@@ -1626,6 +1626,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
+name = "hey-agent"
+version = "0.1.0"
+dependencies = [
+ "hey-core",
+ "hey-draw",
+ "hey-layout",
+ "hey-render-cpu",
+ "hey-shell",
+ "hey-style",
+ "hey-test",
+ "hey-widgets",
+ "serde_json",
+]
+
+[[package]]
 name = "hey-core"
 version = "0.1.0"
 dependencies = [
