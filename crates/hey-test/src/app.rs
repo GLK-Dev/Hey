@@ -3,7 +3,8 @@
 //! [`TestApp`]: drives a whole MVU [`Runtime`] headlessly — events, `update`, commands,
 //! background tasks, timers and animations — and snapshots the result.
 
-use hey_core::{Modifiers, MouseButton, Point, Rect, Size, UiEvent};
+use crate::ReplayMismatch;
+use hey_core::{Entry, Modifiers, MouseButton, Point, Recording, Rect, Size, UiEvent};
 use hey_draw::DisplayList;
 use hey_render_cpu::Framebuffer;
 use hey_shell::{Runtime, RuntimeStats, ShellApp};
@@ -37,12 +38,15 @@ pub struct TestApp<M: 'static, Msg: Send + 'static> {
     /// Viewport in physical pixels (equal to logical pixels at the default scale 1).
     pub viewport: Size,
     timeout: Duration,
+    /// Simulated time in milliseconds, moved by [`advance`](Self::advance); timestamps recordings.
+    clock_ms: u64,
+    recording: Option<Recording>,
 }
 
 impl<M: 'static, Msg: Send + 'static> TestApp<M, Msg> {
     /// Wraps `rt` with a `width` x `height` viewport, then settles it (runs `init` commands).
     pub fn new(rt: Runtime<M, Msg>, width: f32, height: f32) -> Self {
-        let mut app = Self { rt, viewport: Size::new(width, height), timeout: Duration::from_secs(10) };
+        let mut app = Self { rt, viewport: Size::new(width, height), timeout: Duration::from_secs(10), clock_ms: 0, recording: None };
         app.settle();
         app
     }
@@ -72,6 +76,9 @@ impl<M: 'static, Msg: Send + 'static> TestApp<M, Msg> {
     /// emits. Background work started by those messages is not awaited; call [`settle`](Self::settle).
     pub fn send(&mut self, ev: UiEvent) -> bool {
         self.frame();
+        if let Some(rec) = &mut self.recording {
+            rec.push_event(self.clock_ms, ev.clone());
+        }
         self.rt.event(ev)
     }
 
@@ -84,6 +91,7 @@ impl<M: 'static, Msg: Send + 'static> TestApp<M, Msg> {
             // Sampled before the tick: a task that returned has already sent its messages.
             let idle = self.rt.tasks_in_flight() == 0;
             self.rt.tick();
+            self.collect_msgs();
             for _ in 0..MAX_ANIM_STEPS {
                 if !self.rt.ui.animating() {
                     break;
@@ -110,8 +118,95 @@ impl<M: 'static, Msg: Send + 'static> TestApp<M, Msg> {
     /// [`Command::after`]: hey_shell::Command::after
     /// [`App::every`]: hey_shell::App::every
     pub fn advance(&mut self, d: Duration) {
+        self.clock_ms += d.as_millis() as u64;
         self.rt.advance_clock(d);
         self.settle();
+    }
+
+    /// Starts recording a session: every event sent through the driver, plus the app messages
+    /// that come from outside the UI (task results, timers, [`MsgSender`](hey_shell::MsgSender)
+    /// sends), timestamped by [`advance`](Self::advance). Messages are only captured when the app
+    /// was built with [`App::record_messages`](hey_shell::App::record_messages).
+    pub fn start_recording(&mut self) {
+        self.recording = Some(Recording::new());
+        self.rt.record_messages(true);
+    }
+
+    /// Stops recording and returns the session (empty if recording was never started).
+    pub fn stop_recording(&mut self) -> Recording {
+        self.collect_msgs();
+        self.rt.record_messages(false);
+        self.recording.take().unwrap_or_default()
+    }
+
+    /// While recording, stores the current frame hash so a replay can verify it.
+    pub fn checkpoint(&mut self) {
+        if self.recording.is_some() {
+            let h = self.frame_hash();
+            if let Some(rec) = &mut self.recording {
+                rec.push_hash(self.clock_ms, h);
+            }
+        }
+    }
+
+    fn collect_msgs(&mut self) {
+        if let Some(rec) = &mut self.recording {
+            for m in self.rt.take_recorded_msgs() {
+                rec.push_msg(self.clock_ms, m);
+            }
+        }
+    }
+
+    /// Feeds a recording through the runtime at its original timing; every `hash` checkpoint must
+    /// match the replayed frame, and the first difference is returned.
+    ///
+    /// While it runs, live messages from tasks, timers and other threads are dropped
+    /// ([`Runtime::set_replaying`]) and the recorded `msg` entries are dispatched instead, so the
+    /// result does not depend on network, disk or thread timing. Messages that arrive before the
+    /// replay starts (e.g. `init` tasks settled by [`new`](Self::new)) are live; call
+    /// `rt.set_replaying(true)` before [`new`](Self::new) if the recording covers them.
+    ///
+    /// Panics if a `msg` entry cannot be decoded (no [`App::record_messages`](hey_shell::App::record_messages)
+    /// codec, or a codec that does not match the recording).
+    pub fn replay(&mut self, rec: &Recording) -> Result<(), ReplayMismatch> {
+        self.rt.set_replaying(true);
+        let res = self.replay_entries(rec);
+        self.rt.set_replaying(false);
+        res
+    }
+
+    fn replay_entries(&mut self, rec: &Recording) -> Result<(), ReplayMismatch> {
+        for (i, (ms, entry)) in rec.entries.iter().enumerate() {
+            if *ms > self.clock_ms {
+                self.advance(Duration::from_millis(*ms - self.clock_ms));
+            }
+            match entry {
+                Entry::Event(ev) => {
+                    if let UiEvent::Resize { width, height } = ev {
+                        self.viewport = Size::new(*width as f32, *height as f32);
+                    }
+                    self.send(ev.clone());
+                }
+                Entry::Msg(m) => {
+                    assert!(self.rt.inject_msg(m), "TestApp::replay: cannot decode message {m:?} (entry {i})");
+                    self.settle();
+                }
+                Entry::Hash(want) => {
+                    let got = self.frame_hash();
+                    if got != *want {
+                        return Err(ReplayMismatch { entry: i, ms: *ms, expected: *want, actual: got });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads a recording file and [`replay`](Self::replay)s it.
+    pub fn replay_file(&mut self, path: impl AsRef<Path>) -> Result<(), Box<dyn std::error::Error>> {
+        let rec = Recording::load(path)?;
+        Ok(self.replay(&rec)?)
     }
 
     /// Logical rect of the first widget whose accessible label is `label`.

@@ -158,6 +158,14 @@ type UpdateFn<M, Msg> = Box<dyn FnMut(&mut M, Msg) -> Command<Msg>>;
 type ViewFn<M, Msg> = Box<dyn Fn(&M) -> Vec<View<Msg>>>;
 type WindowViewFn<M, Msg> = Box<dyn Fn(WindowKey, &M) -> Vec<View<Msg>>>;
 type ClosedFn<Msg> = Box<dyn Fn(WindowKey) -> Msg>;
+type EncodeFn<Msg> = Box<dyn Fn(&Msg) -> Option<String>>;
+type DecodeFn<Msg> = Box<dyn Fn(&str) -> Option<Msg>>;
+
+/// App message codec for session recordings (see [`App::record_messages`]).
+struct MsgCodec<Msg> {
+    encode: EncodeFn<Msg>,
+    decode: DecodeFn<Msg>,
+}
 
 /// Time-travel scrubber moves (dev hotkeys Ctrl+Shift+Left / Right / Home / End).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +226,7 @@ pub struct App<M, Msg: Send + 'static> {
     init: Command<Msg>,
     time_travel: Option<TtHooks<M, Msg>>,
     every: Vec<(Duration, Rc<dyn Fn() -> Msg>)>,
+    codec: Option<MsgCodec<Msg>>,
 }
 
 type TtHooks<M, Msg> = (CloneFn<M>, LabelFn<Msg>);
@@ -253,6 +262,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             init: Command::None,
             time_travel: None,
             every: Vec::new(),
+            codec: None,
         }
     }
 
@@ -282,6 +292,24 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
                 }
             }),
         ));
+        self
+    }
+
+    /// Record app messages in session recordings (Ctrl+Shift+F11, `HEY_RECORD=1`). Only messages
+    /// from outside the UI are recorded: background task and stream results, [`MsgSender`] sends,
+    /// timers ([`Command::after`], [`App::every`]) and `on_window_closed`. Messages from widgets and
+    /// [`Command::Msg`] follow from the recorded input and are re-derived on replay.
+    ///
+    /// `encode` returns `None` for a message that should not be recorded. `decode` must invert
+    /// `encode`; replay ([`Runtime::inject_msg`], `hey_test::TestApp::replay`) dispatches the
+    /// decoded message at its recorded time. Any text works (one line per message is not required:
+    /// the session file escapes it), e.g. a small hand-written format or `serde_json`.
+    pub fn record_messages(
+        mut self,
+        encode: impl Fn(&Msg) -> Option<String> + 'static,
+        decode: impl Fn(&str) -> Option<Msg> + 'static,
+    ) -> Self {
+        self.codec = Some(MsgCodec { encode: Box::new(encode), decode: Box::new(decode) });
         self
     }
 
@@ -429,6 +457,9 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             acc: RuntimeStats::default(),
             last_stats: RuntimeStats::default(),
             clock: Duration::ZERO,
+            codec: self.codec,
+            captured: None,
+            replaying: false,
         };
         rt.run_command(self.init);
         rt.rebuild();
@@ -548,6 +579,11 @@ pub struct Runtime<M, Msg: Send + 'static> {
     last_stats: RuntimeStats,
     /// Offset added to the wall clock for timers; moved forward by [`Runtime::advance_clock`].
     clock: Duration,
+    codec: Option<MsgCodec<Msg>>,
+    /// Encoded external messages since the last `take_recorded_msgs`, while recording.
+    captured: Option<Vec<String>>,
+    /// Drop external messages: a replay supplies them from the recording.
+    replaying: bool,
 }
 
 impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
@@ -659,9 +695,9 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
         let mut keep = Vec::with_capacity(self.timers.len());
         for t in std::mem::take(&mut self.timers) {
             match t {
-                Timer::Once(at, msg) if at <= now => self.sink.send(msg),
+                Timer::Once(at, msg) if at <= now => self.external(msg),
                 Timer::Every(at, p, f) if at <= now => {
-                    self.sink.send(f());
+                    self.external(f());
                     // Skip missed periods instead of firing a burst after a stall.
                     let mut next = at + p;
                     if next <= now {
@@ -774,10 +810,42 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
     pub fn poll(&mut self) -> bool {
         let mut got = false;
         while let Ok(m) = self.rx.try_recv() {
-            self.sink.send(m);
+            self.external(m);
             got = true;
         }
         got | self.pump()
+    }
+
+    /// Queue a message from outside the UI (task, timer, other thread, window close): recorded
+    /// while a session recording runs, dropped while a replay runs.
+    fn external(&mut self, m: Msg) {
+        if self.replaying {
+            return;
+        }
+        if let (Some(buf), Some(c)) = (&mut self.captured, &self.codec) {
+            if let Some(s) = (c.encode)(&m) {
+                buf.push(s);
+            }
+        }
+        self.sink.send(m);
+    }
+
+    /// Replay mode: while on, results of background tasks, [`MsgSender`] sends, timers and
+    /// `on_window_closed` are dropped, because the recording replays them through
+    /// [`inject_msg`](Self::inject_msg). Tasks still run; only their messages are discarded.
+    pub fn set_replaying(&mut self, on: bool) {
+        self.replaying = on;
+    }
+
+    /// Decode a recorded message with the [`App::record_messages`] codec and run it through
+    /// `update`. `false` if there is no codec or `decode` rejects the text.
+    pub fn inject_msg(&mut self, encoded: &str) -> bool {
+        let Some(m) = self.codec.as_ref().and_then(|c| (c.decode)(encoded)) else {
+            return false;
+        };
+        self.sink.send(m);
+        self.pump();
+        true
     }
 
     /// Timer time: the wall clock plus the [`advance_clock`](Self::advance_clock) offset.
@@ -837,11 +905,20 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
         std::mem::take(&mut self.closed)
     }
 
+    fn record_messages(&mut self, on: bool) -> bool {
+        self.captured = (on && self.codec.is_some()).then(Vec::new);
+        self.captured.is_some()
+    }
+
+    fn take_recorded_msgs(&mut self) -> Vec<String> {
+        self.captured.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
     fn window_closed(&mut self, key: WindowKey) {
         self.focus(MAIN_WINDOW);
         if self.parked.remove(&key).is_some() {
-            if let Some(f) = &self.on_window_closed {
-                self.sink.send(f(key));
+            if let Some(msg) = self.on_window_closed.as_ref().map(|f| f(key)) {
+                self.external(msg);
             }
         }
     }

@@ -183,6 +183,7 @@ impl<Msg: 'static> Harness<Msg> {
                         return Err(ReplayMismatch { entry: i, ms: *ms, expected: *want, actual: got });
                     }
                 }
+                // A bare `Ui` has no app messages: `msg` entries need `TestApp::replay`.
                 _ => {}
             }
         }

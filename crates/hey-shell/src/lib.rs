@@ -95,6 +95,19 @@ pub trait ShellApp {
     /// An extra window was closed by the user (closing [`MAIN_WINDOW`] exits instead).
     fn window_closed(&mut self, _key: WindowKey) {}
 
+    /// A session recording started (`true`) or stopped (`false`). Return `true` if the app
+    /// records its own messages; the shell then collects them with
+    /// [`take_recorded_msgs`](ShellApp::take_recorded_msgs) after every tick and window event.
+    fn record_messages(&mut self, _on: bool) -> bool {
+        false
+    }
+
+    /// Encoded app messages captured since the last call, oldest first (see
+    /// [`record_messages`](ShellApp::record_messages)).
+    fn take_recorded_msgs(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn draw(&mut self, viewport: Viewport, list: &mut DisplayList);
 
     /// Normalized input event; return `true` to request a redraw.
@@ -359,15 +372,15 @@ fn session_path() -> std::path::PathBuf {
 
 impl Win {
     /// Start a capture (seeded with the current size and scale so a replay lays out identically),
-    /// or stop it and write the file.
-    fn toggle_recording(&mut self) {
+    /// or stop it and write the file. Returns whether a capture is running now.
+    fn toggle_recording(&mut self) -> bool {
         if let Some((_, rec)) = self.recording.take() {
             let path = session_path();
             match rec.save(&path) {
                 Ok(()) => eprintln!("hey: session saved to {}", path.display()),
                 Err(e) => eprintln!("hey: cannot save session to {}: {e}", path.display()),
             }
-            return;
+            return false;
         }
         let sz = self.gfx.window.inner_size();
         let mut rec = hey_core::Recording::new();
@@ -375,6 +388,7 @@ impl Win {
         rec.push_event(0, UiEvent::ScaleFactor(self.gfx.window.scale_factor()));
         self.recording = Some((std::time::Instant::now(), rec));
         eprintln!("hey: recording session (Ctrl+Shift+F11 to stop)");
+        true
     }
 
     fn record(&mut self, ev: &UiEvent) {
@@ -522,6 +536,35 @@ impl<A: ShellApp> Shell<A> {
         }
     }
 
+    /// Move app messages captured since the last call into every running session recording.
+    fn collect_msgs(&mut self) {
+        let msgs = self.app.take_recorded_msgs();
+        if msgs.is_empty() {
+            return;
+        }
+        for w in self.windows.values_mut() {
+            if let Some((t0, rec)) = &mut w.recording {
+                let ms = t0.elapsed().as_millis() as u64;
+                for m in &msgs {
+                    rec.push_msg(ms, m.clone());
+                }
+            }
+        }
+    }
+
+    /// Toggle the session recording of window `id` and tell the app whether any window records.
+    fn toggle_recording(&mut self, id: WindowId) {
+        self.collect_msgs();
+        if let Some(g) = self.windows.get_mut(&id) {
+            g.toggle_recording();
+        }
+        let any = self.windows.values().any(|w| w.recording.is_some());
+        let msgs = self.app.record_messages(any);
+        if any && !msgs {
+            eprintln!("hey: app messages are not recorded (see App::record_messages)");
+        }
+    }
+
     fn redraw_all(&self) {
         for w in self.windows.values() {
             w.gfx.window.request_redraw();
@@ -559,6 +602,7 @@ impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
         if self.app.tick() {
             self.redraw_all();
         }
+        self.collect_msgs();
         self.spawn_requested(el);
         let poll = pending.then(|| std::time::Instant::now() + std::time::Duration::from_millis(16));
         let deadline = match (poll, self.app.next_wake()) {
@@ -581,6 +625,12 @@ impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
         };
         if !self.create_win(el, MAIN_WINDOW, &cfg) {
             el.exit();
+            return;
+        }
+        if std::env::var_os("HEY_RECORD").is_some_and(|v| v == "1") {
+            if let Some(id) = self.windows.iter().find_map(|(id, w)| (w.key == MAIN_WINDOW).then_some(*id)) {
+                self.toggle_recording(id);
+            }
         }
     }
 
@@ -593,7 +643,7 @@ impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
             return;
         }
         if is_record_hotkey(&event, g.input.mods) {
-            g.toggle_recording();
+            self.toggle_recording(id);
             return;
         }
         if let Some(snapshot) = inspector_hotkey(&event, g.input.mods) {
@@ -623,6 +673,7 @@ impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
                     let key = g.key;
                     self.windows.remove(&id);
                     self.app.window_closed(key);
+                    self.collect_msgs();
                     self.redraw_all();
                 }
                 return;

@@ -9,10 +9,13 @@
 //! 20 down 10 20 left
 //! 80 text hello\sworld
 //! 90 hash 9ae1f0c2d4b7a311
+//! 120 msg loaded\s3\sitems
 //! ```
 //!
 //! Each line is `<ms since start> <kind> <args>`. Strings escape `\`, space, newline, tab and
 //! carriage return. `hash` lines are checkpoints: the FNV-1a hash of the rendered frame.
+//! `msg` lines are app messages that came from outside the UI (task results, timers, other
+//! threads), encoded by the app's own codec; see `App::record_messages` in `hey-shell`.
 
 use crate::{Modifiers, MouseButton, Point, UiEvent};
 use std::fmt::Write as _;
@@ -27,6 +30,9 @@ pub enum Entry {
     Event(UiEvent),
     /// Expected frame hash at this point (see `Harness::frame_hash`).
     Hash(u64),
+    /// An app message from outside the UI (task result, timer, other thread), encoded by the
+    /// app's codec. Replay decodes and dispatches it at the same point.
+    Msg(String),
 }
 
 /// A recorded session: entries with timestamps in milliseconds from the start.
@@ -66,6 +72,11 @@ impl Recording {
         self.entries.push((ms, Entry::Hash(hash)));
     }
 
+    /// Append an encoded app message at `ms`.
+    pub fn push_msg(&mut self, ms: u64, msg: impl Into<String>) {
+        self.entries.push((ms, Entry::Msg(msg.into())));
+    }
+
     /// Serialize to the text format. Events this version cannot encode are skipped.
     pub fn to_text(&self) -> String {
         let mut out = String::from(HEADER);
@@ -74,6 +85,7 @@ impl Recording {
             let line = match e {
                 Entry::Event(ev) => encode(ev),
                 Entry::Hash(h) => Some(format!("hash {h:016x}")),
+                Entry::Msg(m) => Some(format!("msg {}", esc(m))),
             };
             if let Some(line) = line {
                 let _ = writeln!(out, "{ms} {line}");
@@ -226,6 +238,7 @@ fn decode(kind: &str, a: &[&str]) -> Option<Entry> {
     let s = |i: usize| -> Option<String> { unesc(a.get(i)?) };
     let ev = match (kind, a.len()) {
         ("hash", 1) => return Some(Entry::Hash(u64::from_str_radix(a[0], 16).ok()?)),
+        ("msg", 1) => return Some(Entry::Msg(unesc(a[0])?)),
         ("move", 2) => UiEvent::PointerMove { pos: pt()? },
         ("down", 3) => UiEvent::PointerDown { pos: pt()?, button: parse_button(a[2])? },
         ("up", 3) => UiEvent::PointerUp { pos: pt()?, button: parse_button(a[2])? },
@@ -273,6 +286,8 @@ mod tests {
         r.push_event(50, UiEvent::ScaleFactor(1.25));
         r.push_event(60, UiEvent::FocusChanged(false));
         r.push_hash(70, 0xdead_beef_0123_4567);
+        r.push_msg(80, "Loaded { n: 3, name: \"a b\\c\" }");
+        r.push_msg(90, "");
         let back = Recording::parse(&r.to_text()).unwrap();
         assert_eq!(back, r);
     }
