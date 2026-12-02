@@ -55,7 +55,7 @@ Goal: native feel on every OS. Needs hardware or CI runners per OS.
 - [ ] Manual QA: dark title bar on a light OS theme (set a dark app theme, check the caption).
 - [ ] macOS: native menu bar.
 - [~] Linux: `rfd` (gtk3) backend compiles; clipboard verified on Wayland and X11 (WSLg) with `arboard` `wayland-data-control`. Not verified by hand: native file dialogs and drag and drop (winit delivers `DroppedFile` on both).
-- [x] Native queries for high contrast and reduced motion: done on Windows (`SystemParametersInfoW`) and Linux (XDG desktop portal `org.freedesktop.appearance` `contrast` / `reduced-motion`, falling back to GNOME `high-contrast` / `enable-animations`); macOS still uses the `HEY_HIGH_CONTRAST` / `HEY_REDUCE_MOTION` env flags.
+- [x] Native queries for high contrast and reduced motion: done on Windows (`SystemParametersInfoW`); macOS and Linux still use the `HEY_HIGH_CONTRAST` / `HEY_REDUCE_MOTION` env flags.
 - [~] Multi-window: `hey-shell` routes events per window (`WindowKey`, `take_new_windows`, `window_closed`; example `multi_window`), and the MVU `App` runtime uses it (`window_view`, `Command::open_window`). Covered by a headless test; not checked by hand on a real desktop.
 
 ## Text (shipped in 0.2.0)
@@ -102,7 +102,7 @@ Goal: Linux is a supported platform checked by hand, and a release is one tag pu
 
 - [ ] Ubuntu manual QA (GNOME, Wayland and X11): `rfd` file dialogs, drag and drop of files, clipboard, multi-window, IME with ibus, `auto_theme` with a real OS switch.
 - [ ] Windows manual QA: dark title bar on a light OS theme, Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, a Narrator/NVDA smoke test.
-- [x] Linux native queries: high contrast and reduced motion from the XDG desktop portal (`org.freedesktop.appearance`: `contrast`, `reduced-motion`) with GNOME `gsettings` as a fallback; the `HEY_*` env flags stay as overrides. Re-read on window focus and theme change; not checked by hand against a real OS switch yet.
+- [ ] Linux native queries: high contrast and reduced motion from the XDG desktop portal (`org.freedesktop.appearance`: `color-scheme`, `contrast`) and GNOME `enable-animations`; the `HEY_*` env flags stay as overrides.
 - [ ] A first-frame marker in `Runtime::stats`; cold start and idle numbers for Linux in the targets table.
 - [ ] CI: a `cargo doc --workspace --no-deps` gate with `RUSTDOCFLAGS=-D warnings`, and a `cargo package` dry run (`hey-core` in full, the other crates with `--list` until their dependencies are published).
 - [ ] A release workflow on `v*` tags that creates the GitHub Release with notes taken from `CHANGELOG.md`.
@@ -110,7 +110,7 @@ Goal: Linux is a supported platform checked by hand, and a release is one tag pu
 
 Acceptance: every platform item above is checked or documented as unsupported, and v0.3.0 is published by the release workflow.
 
-### 0.4.0: widgets for real applications
+### 0.3.1: widgets for real applications
 
 Goal: a desktop tool can be built without custom widgets.
 
@@ -124,7 +124,7 @@ Goal: a desktop tool can be built without custom widgets.
 
 Acceptance: `examples/explorer`, a file browser built only from library widgets, passes `Harness::audit` and the text-scale and direction matrices.
 
-### 0.5.0: performance and large data
+### 0.3.2: performance and large data
 
 Goal: large data stays inside the frame budget.
 
@@ -135,7 +135,7 @@ Goal: large data stays inside the frame budget.
 
 Acceptance: a 100k-row table renders at 16 ms per frame or less on the CPU backend at 1080p, and a partial update repaints less than half of the pixels.
 
-### 0.6.0: accessibility completion
+### 0.3.3: accessibility completion
 
 Goal: every control is usable from the keyboard and a screen reader.
 
@@ -146,7 +146,7 @@ Goal: every control is usable from the keyboard and a screen reader.
 
 Acceptance: an NVDA session completes the main flows of `examples/explorer`.
 
-### 0.7.0: motion and text polish
+### 0.3.4: motion and text polish
 
 Goal: close the open items of Phase 12 and the differentiators.
 
@@ -159,7 +159,7 @@ Goal: close the open items of Phase 12 and the differentiators.
 
 Acceptance: every listed item has a golden or behaviour test, and the gallery shows each effect.
 
-### 0.8.0: API freeze candidate
+### 0.3.5: API freeze candidate
 
 Goal: the Public tier is ready to be frozen.
 
@@ -170,6 +170,25 @@ Goal: the Public tier is ready to be frozen.
 - [ ] crates.io: name check and publishing in dependency order (needs owner approval and a token).
 
 Acceptance: semver checks pass in CI and every public crate is published.
+
+and 0.3.5 after that release
+
+more releases will follow to fix bugs and improve the framework
+more innovative ideas and features will be added in future releases
+more os platform support will be added in future releases
+more examples will be added in future releases
+more tutorials will be added in future releases
+more documentation will be added in future releases
+more tests will be added in future releases
+more performance improvements will be added in future releases
+more accessibility improvements will be added in future releases
+more documentation will be added in future releases
+more language support will be added in future releases
+more font support will be added in future releases
+full hebrew support will be added in future releases
+full arabic support will be added in future releases
+
+
 
 ### 0.9.0 and 1.0.0
 
