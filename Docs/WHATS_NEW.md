@@ -15,6 +15,11 @@ Everything below is on `main` and not yet in a published release. The full list,
 - **`hey-motion`.** Analytic damped springs (`Spring`, `Motion<T>`), exponential `Decay`, rubber-band overscroll and a `Scroller` with fling. Motion snaps to its target at rest, so settled frames stay deterministic.
 - **Smooth scrolling.** `Ui::set_smooth_scroll(true)` makes wheel and track scrolling glide on a spring with momentum.
 - **Layout morphing.** `View::morph()` makes a keyed node glide to its new position when the layout moves it, even into another parent. Reduced motion turns it off.
+- **Theme highlight styles.** Each theme now animates hover, focus, selection, waiting and notifications its own way, read from the `highlight` key of `themes.json` (`Theme::highlight`). Industrial Dark sweeps a 45° gloss band on hover, contracts the focus ring, slides the selection and runs an amber segment; Night Ops glows, blinks the ring twice, steps the selection with a flash and runs a fading trail; ZETA Remastered adds a top gloss, a double ring, a single blink and drifting stripes. Reduced motion keeps only the colour change, and settled frames match it.
+- **Indeterminate progress.** `ProgressBar::indeterminate` (and `set_indeterminate`; `set` switches back) loops in the theme's wait style and mirrors in RTL. Loops keep `Ui::animating` true but are not transitions (`Ui::looping`), so tests can still settle.
+- **Animated selection.** `List` and `Tabs` move their highlight in the theme's select style. The first paint never animates, and a move survives a view rebuild. Tabs now mirror in RTL: the first tab sits on the right and ArrowLeft moves forward.
+- **Toast.** `Toast::show(ui, text)` opens a short notice in the bottom trailing corner (bottom left in RTL) with the theme's entrance: a 16 px slide and fade, a top-down scan or an instant appearance with a blinking accent strip. It reports `Role::Status` to accessibility and agents.
+- **`steps(n)` easing.** `Easing::Steps(n)` and `steps(n)` in design tokens for stepped motion.
 
 ## Rendering and colour
 
