@@ -2,7 +2,9 @@
 
 //! hey-shell: window (winit) with a wgpu renderer, or the `CpuRenderer` through softbuffer.
 //!
-//! `HEY_RENDERER=cpu|gpu` picks the backend; by default the GPU is tried first and the CPU is the fallback.
+//! `HEY_RENDERER=cpu|gpu` picks the backend. By default a window opens on the CPU renderer while the
+//! GPU renderer starts on a background thread, and the GPU takes over once it is ready; the CPU stays
+//! if there is no usable GPU. `HEY_RENDERER=gpu` and `HEY_HDR=1` create the GPU renderer up front.
 //!
 //! All sizes are in physical pixels (ADR-3); `scale` is passed to the app for reference.
 
@@ -303,6 +305,35 @@ struct Gfx {
     images: Option<Arc<hey_draw::ImageStore>>,
     /// Window is fully covered or minimized: skip rendering until it becomes visible again.
     occluded: bool,
+    /// GPU renderer being built on a background thread while the CPU renderer shows the window.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    pending_gpu: Option<PendingGpu>,
+}
+
+#[cfg(feature = "gpu")]
+type PendingGpu = std::sync::mpsc::Receiver<Result<GpuRenderer, String>>;
+#[cfg(not(feature = "gpu"))]
+type PendingGpu = std::convert::Infallible;
+
+/// Builds a headless GPU renderer of the window's size on a background thread and wakes the loop
+/// when it is done. The driver, adapter and device take hundreds of milliseconds on a cold start
+/// (about 0.5 s on Windows), so the CPU renderer draws the first frames meanwhile.
+#[cfg(feature = "gpu")]
+fn start_gpu(window: &Window, proxy: winit::event_loop::EventLoopProxy<a11y::UserEvent>) -> Option<PendingGpu> {
+    let sz = window.inner_size();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("hey-gpu-start".into()).spawn(move || {
+        let r = GpuRenderer::new_detached(sz.width.max(1), sz.height.max(1)).map_err(|e| e.to_string());
+        if tx.send(r).is_ok() {
+            let _ = proxy.send_event(a11y::UserEvent::Wake);
+        }
+    });
+    spawned.ok().map(|_| rx)
+}
+
+#[cfg(not(feature = "gpu"))]
+fn start_gpu(_window: &Window, _proxy: winit::event_loop::EventLoopProxy<a11y::UserEvent>) -> Option<PendingGpu> {
+    None
 }
 
 #[cfg(not(feature = "gpu"))]
@@ -444,6 +475,50 @@ impl Gfx {
         eprintln!("hey: renderer = {}", if self.is_gpu() { "gpu" } else { "cpu" });
         self.window.request_redraw();
     }
+
+    /// Takes the result of [`start_gpu`] if it is ready: a built renderer replaces the CPU one;
+    /// if it cannot present to this window, a window renderer is created directly (blocking).
+    #[cfg(feature = "gpu")]
+    fn poll_gpu(&mut self, clear: Color, fonts: Option<Arc<Fonts>>, vsync: bool) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(rx) = &self.pending_gpu else { return };
+        let built = match rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the start-up thread ended".into()),
+        };
+        self.pending_gpu = None;
+        let mut r = match built {
+            Ok(r) if !self.is_gpu() => r,
+            Ok(_) => return, // already switched to the GPU by hand
+            Err(e) => {
+                eprintln!("hey: GPU unavailable ({e}), using the CPU renderer");
+                return;
+            }
+        };
+        let sz = self.window.inner_size();
+        self.images = None;
+        self.backend = None; // release the CPU surface first: one window cannot hold two
+        let backend = match r.attach_window(self.window.clone(), sz.width, sz.height) {
+            Ok(()) => {
+                r.clear_color = clear;
+                r.fonts = fonts;
+                r.set_vsync(vsync);
+                Backend::Gpu(Box::new(r))
+            }
+            Err(e) => {
+                drop(r);
+                tracing::info!("background GPU renderer cannot present ({e}); creating one for the window");
+                create_gpu(&self.window, clear, fonts.clone(), vsync).unwrap_or_else(|e| {
+                    eprintln!("hey: GPU unavailable ({e}), using the CPU renderer");
+                    create_cpu(&self.window, clear, fonts)
+                })
+            }
+        };
+        self.backend = Some(backend);
+        tracing::info!(gpu = self.is_gpu(), "renderer after GPU start-up");
+        self.window.request_redraw();
+    }
 }
 
 /// Effective vsync: `HEY_VSYNC=0|1` overrides the configured value.
@@ -507,7 +582,10 @@ impl<A: ShellApp> Shell<A> {
         let (try_gpu, allow_cpu) = renderer_pref();
         let (clear, fonts) = (cfg.clear, self.app.fonts());
         let mut backend = None;
-        if try_gpu {
+        // With a CPU fallback allowed, the CPU draws at once and the GPU takes over when ready.
+        // HDR negotiates its format with the surface, so it keeps the blocking path.
+        let pending_gpu = (try_gpu && allow_cpu && !env_flag("HEY_HDR")).then(|| start_gpu(&window, self.proxy.clone())).flatten();
+        if try_gpu && pending_gpu.is_none() {
             match create_gpu(&window, clear, fonts.clone(), vsync_setting(cfg.vsync)) {
                 Ok(b) => backend = Some(b),
                 Err(e) if allow_cpu => eprintln!("hey: GPU unavailable ({e}), using the CPU renderer"),
@@ -523,7 +601,7 @@ impl<A: ShellApp> Shell<A> {
         }
         window.request_redraw();
         let id = window.id();
-        let gfx = Gfx { window, backend: Some(backend), images: None, occluded: false };
+        let gfx = Gfx { window, backend: Some(backend), images: None, occluded: false, pending_gpu };
         let win = Win {
             key,
             title: cfg.title.clone(),
@@ -622,6 +700,13 @@ impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
         }
         self.collect_msgs();
         self.spawn_requested(el);
+        #[cfg(feature = "gpu")]
+        {
+            let fonts = self.app.fonts();
+            for w in self.windows.values_mut() {
+                w.gfx.poll_gpu(w.clear, fonts.clone(), vsync_setting(w.vsync));
+            }
+        }
         let poll = pending.then(|| std::time::Instant::now() + std::time::Duration::from_millis(16));
         let deadline = match (poll, self.app.next_wake()) {
             (Some(a), Some(b)) => Some(a.min(b)),

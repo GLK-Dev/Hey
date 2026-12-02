@@ -4,6 +4,15 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+### Fixed
+- Edit shortcuts (Ctrl+A, C, X, V, Z, Y) did nothing on non-Latin keyboard layouts such as Russian: the shell named keys by their layout character (Ctrl+ф). With Ctrl or Logo held, a key whose character is not ASCII is now named by its physical letter or digit; Latin layouts such as AZERTY keep their logical keys.
+
+### Changed
+- Faster cold start with the default renderer choice: a window opens on the CPU renderer and the GPU renderer is built on a background thread, then takes over (first frame about 40 ms instead of about 500 ms on Windows). If the background renderer cannot present to the window, the shell creates a window renderer as before. `HEY_RENDERER=gpu` and `HEY_HDR=1` keep creating the GPU renderer up front.
+
+### Added
+- `GpuRenderer::new_detached` (a renderer without a window in `Bgra8Unorm`, the format window surfaces offer most widely) and `GpuRenderer::attach_window` (moves it onto a window, keeping its device and pipelines). `read_pixels` returns RGBA for both formats.
+
 ## [0.3.0] - 2026-12-02
 
 ### Fixed

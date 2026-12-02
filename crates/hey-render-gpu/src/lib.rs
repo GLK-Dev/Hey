@@ -24,6 +24,8 @@ use hey_text::Fonts;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Format of [`GpuRenderer::new_detached`]: the 8-bit format window surfaces offer most widely.
+const SURFACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 const KIND_FILL: f32 = 0.0;
 const KIND_BORDER: f32 = 1.0;
@@ -147,6 +149,9 @@ struct Presenter {
 
 /// GPU renderer: draws either into an offscreen texture (headless, for tests) or into a window surface.
 pub struct GpuRenderer {
+    /// Kept to create a window surface later ([`GpuRenderer::attach_window`]).
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
@@ -196,12 +201,20 @@ pub struct GpuRenderer {
 impl GpuRenderer {
     /// Creates a headless 8-bit SDR renderer. Fails when no adapter is available (callers fall back to CPU).
     pub fn new_headless(width: u32, height: u32) -> Result<Self, GpuError> {
-        Self::create(wgpu::Instance::new(&wgpu::InstanceDescriptor::default()), None, width, height, false)
+        Self::create(wgpu::Instance::new(&wgpu::InstanceDescriptor::default()), None, width, height, FORMAT)
     }
 
     /// Creates a headless 16-bit float HDR / wide-gamut (`Rgba16Float`) renderer.
     pub fn new_headless_hdr(width: u32, height: u32) -> Result<Self, GpuError> {
-        Self::create(wgpu::Instance::new(&wgpu::InstanceDescriptor::default()), None, width, height, true)
+        Self::create(wgpu::Instance::new(&wgpu::InstanceDescriptor::default()), None, width, height, HDR_FORMAT)
+    }
+
+    /// Creates a renderer without a window, in the colour format window surfaces offer most widely
+    /// (`Bgra8Unorm`), to be moved onto a window later with [`attach_window`](Self::attach_window).
+    /// Use it to build the renderer on a background thread; [`new_headless`](Self::new_headless) is
+    /// the one for offscreen rendering and [`read_pixels`](Self::read_pixels).
+    pub fn new_detached(width: u32, height: u32) -> Result<Self, GpuError> {
+        Self::create(wgpu::Instance::new(&wgpu::InstanceDescriptor::default()), None, width, height, SURFACE_FORMAT)
     }
 
     /// Creates a renderer that presents into `window` (`Arc<winit::window::Window>` works).
@@ -209,7 +222,7 @@ impl GpuRenderer {
     pub fn new_for_window(window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> Result<Self, GpuError> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let surface = instance.create_surface(window).map_err(|e| GpuError::Surface(e.to_string()))?;
-        Self::create(instance, Some(surface), width, height, false)
+        Self::create(instance, Some(surface), width, height, FORMAT)
     }
 
     /// Creates a window renderer negotiating a 16-bit float HDR surface (`Rgba16Float`) when supported
@@ -217,7 +230,7 @@ impl GpuRenderer {
     pub fn new_for_window_hdr(window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> Result<Self, GpuError> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let surface = instance.create_surface(window).map_err(|e| GpuError::Surface(e.to_string()))?;
-        Self::create(instance, Some(surface), width, height, true)
+        Self::create(instance, Some(surface), width, height, HDR_FORMAT)
     }
 
     /// Returns `true` when rendering into an extended-range HDR target (`Rgba16Float`).
@@ -230,7 +243,7 @@ impl GpuRenderer {
         surface: Option<wgpu::Surface<'static>>,
         width: u32,
         height: u32,
-        want_hdr: bool,
+        want: wgpu::TextureFormat,
     ) -> Result<Self, GpuError> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -243,10 +256,10 @@ impl GpuRenderer {
         let (width, height) = (width.max(1), height.max(1));
         // A non-sRGB surface format keeps the blending math identical to the CPU reference (gamma space).
         let (format, present) = match surface {
-            None => (if want_hdr { HDR_FORMAT } else { FORMAT }, None),
+            None => (want, None),
             Some(surface) => {
                 let caps = surface.get_capabilities(&adapter);
-                let hdr_choice = want_hdr.then(|| caps.formats.iter().copied().find(|&f| f == HDR_FORMAT)).flatten();
+                let hdr_choice = (want == HDR_FORMAT).then(|| caps.formats.iter().copied().find(|&f| f == HDR_FORMAT)).flatten();
                 let format = match hdr_choice {
                     Some(f) => f,
                     None => caps
@@ -256,24 +269,7 @@ impl GpuRenderer {
                         .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
                         .ok_or_else(|| GpuError::Surface("no suitable surface format".into()))?,
                 };
-                let can_copy_src = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
-                let usage = if can_copy_src {
-                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
-                } else {
-                    wgpu::TextureUsages::RENDER_ATTACHMENT
-                };
-                let config = wgpu::SurfaceConfiguration {
-                    usage,
-                    format,
-                    width,
-                    height,
-                    present_mode: wgpu::PresentMode::Fifo,
-                    desired_maximum_frame_latency: 2,
-                    alpha_mode: caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto),
-                    view_formats: vec![],
-                };
-                surface.configure(&device, &config);
-                (format, Some(Presenter { surface, config, modes: caps.present_modes.clone(), can_copy_src }))
+                (format, Some(Self::presenter(&device, surface, &caps, format, width, height)))
             }
         };
 
@@ -628,6 +624,8 @@ impl GpuRenderer {
         let glyphs = Self::make_instances(&device, glyphs_cap);
         let target = present.is_none().then(|| Self::make_target(&device, format, width, height));
         Ok(Self {
+            instance,
+            adapter,
             device,
             queue,
             pipeline,
@@ -668,6 +666,63 @@ impl GpuRenderer {
             height,
             clear_color: Color::rgb(0, 0, 0),
         })
+    }
+
+    /// Configures `surface` for `format` (vsync on) and wraps it.
+    fn presenter(
+        device: &wgpu::Device,
+        surface: wgpu::Surface<'static>,
+        caps: &wgpu::SurfaceCapabilities,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> Presenter {
+        let can_copy_src = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+        let usage = if can_copy_src {
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+        } else {
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+        };
+        let config = wgpu::SurfaceConfiguration {
+            usage,
+            format,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto),
+            view_formats: vec![],
+        };
+        surface.configure(device, &config);
+        Presenter { surface, config, modes: caps.present_modes.clone(), can_copy_src }
+    }
+
+    /// Moves a headless renderer onto a window surface of `width` x `height` pixels, keeping its
+    /// device, pipelines and caches. The slow part of GPU start-up (driver, adapter, device,
+    /// pipelines) can so run on a background thread through [`new_detached`](Self::new_detached)
+    /// while the window shows something else. Vsync is on afterwards (see [`set_vsync`](Self::set_vsync)).
+    ///
+    /// Fails, leaving the renderer headless, when the adapter cannot present to the window or the
+    /// surface does not offer the renderer's colour format; create a window renderer directly then.
+    pub fn attach_window(&mut self, window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> Result<(), GpuError> {
+        let surface = self.instance.create_surface(window).map_err(|e| GpuError::Surface(e.to_string()))?;
+        if !self.adapter.is_surface_supported(&surface) {
+            return Err(GpuError::Surface("the adapter cannot present to this window".into()));
+        }
+        let caps = surface.get_capabilities(&self.adapter);
+        if !caps.formats.contains(&self.format) {
+            return Err(GpuError::Surface(format!("the window surface does not offer {:?}", self.format)));
+        }
+        let (w, h) = (width.max(1), height.max(1));
+        self.present = Some(Self::presenter(&self.device, surface, &caps, self.format, w, h));
+        self.target = None;
+        if (w, h) != (self.width, self.height) {
+            self.width = w;
+            self.height = h;
+            self.backdrop_tex = Self::make_backdrop(&self.device, self.format, w, h);
+            self.mat_bind = Self::make_mat_bind(&self.device, &self.mat_bgl, &self.globals, &self.backdrop_tex);
+        }
+        Ok(())
     }
 
     fn make_instances(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
@@ -794,6 +849,9 @@ impl GpuRenderer {
         }
         drop(data);
         buf.unmap();
+        if self.format == SURFACE_FORMAT {
+            out.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px.swap(0, 2)); // BGRA -> RGBA
+        }
         out
     }
 

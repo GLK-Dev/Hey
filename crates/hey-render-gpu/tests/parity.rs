@@ -90,6 +90,32 @@ fn parity_rect() {
     check("rect_fractional", 64, 64, vec![rect(Rect::new(8.3, 8.6, 20.4, 31.7), 0x2A6FDB, None, 0.0, None)], TOL);
 }
 
+/// The renderer built for a window later (`Bgra8Unorm`) draws what the headless one draws.
+#[test]
+fn detached_matches_headless() {
+    let (w, h) = (64, 48);
+    let mut list = DisplayList::new();
+    list.push(rect(Rect::new(6.5, 4.0, 40.0, 30.0), 0x2A6FDB, Some((2.0, 0xF5A623)), 6.0, None));
+    list.push(rect(Rect::new(30.0, 20.0, 28.0, 22.0), 0xC47400, None, 0.0, None));
+    let vp = Viewport { width: w, height: h, scale: 1.0 };
+    let mut pixels = Vec::new();
+    for detached in [false, true] {
+        let made = if detached { GpuRenderer::new_detached(w, h) } else { GpuRenderer::new_headless(w, h) };
+        let mut gpu = match made {
+            Ok(g) => g,
+            Err(e) => {
+                eprintln!("detached: skipped ({e})");
+                return;
+            }
+        };
+        assert!(!gpu.is_hdr());
+        gpu.clear_color = Color::hex(0x0B0C10);
+        gpu.render(&list, vp);
+        pixels.push(gpu.read_pixels());
+    }
+    assert_eq!(pixels[0], pixels[1], "detached and headless renderers differ");
+}
+
 #[test]
 fn parity_chamfer() {
     check(

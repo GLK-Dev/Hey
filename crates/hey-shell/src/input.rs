@@ -5,7 +5,7 @@
 use hey_core::{Modifiers, MouseButton, Point, UiEvent};
 use winit::{
     event::{ElementState, Ime, MouseScrollDelta, WindowEvent},
-    keyboard::{Key, ModifiersState, NamedKey},
+    keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
 };
 
 /// Scroll pixels per mouse wheel "line".
@@ -36,6 +36,31 @@ pub fn key_name(k: &Key) -> Option<String> {
         Key::Character(c) => Some(c.to_lowercase()),
         _ => None,
     }
+}
+
+/// Key name for a key event. With Ctrl or Logo held, a key whose logical value is not ASCII
+/// (Ctrl+ф on a Russian layout, a dead key) is named by its physical letter or digit, so edit
+/// shortcuts work on any layout. Latin layouts keep the logical key (Ctrl+A on AZERTY stays "a").
+pub fn shortcut_key_name(logical: &Key, physical: PhysicalKey, m: Modifiers) -> Option<String> {
+    let name = key_name(logical);
+    let non_latin = match &name {
+        Some(n) => matches!(logical, Key::Character(_)) && !n.is_ascii(),
+        None => true,
+    };
+    if (m.ctrl || m.logo) && non_latin {
+        if let Some(l) = physical_char(physical) {
+            return Some(l);
+        }
+    }
+    name
+}
+
+/// "a".."z" and "0".."9" for the letter and digit keys of the main block.
+fn physical_char(p: PhysicalKey) -> Option<String> {
+    let PhysicalKey::Code(code) = p else { return None };
+    let dbg = format!("{code:?}");
+    let rest = dbg.strip_prefix("Key").or_else(|| dbg.strip_prefix("Digit"))?;
+    (rest.len() == 1 && rest.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| rest.to_ascii_lowercase())
 }
 
 fn button(b: winit::event::MouseButton) -> Option<MouseButton> {
@@ -87,7 +112,7 @@ impl InputState {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let mut out = Vec::new();
-                if let Some(code) = key_name(&event.logical_key) {
+                if let Some(code) = shortcut_key_name(&event.logical_key, event.physical_key, self.mods) {
                     out.push(match event.state {
                         ElementState::Pressed => UiEvent::KeyDown { code, mods: self.mods },
                         ElementState::Released => UiEvent::KeyUp { code, mods: self.mods },
@@ -131,6 +156,28 @@ mod tests {
         assert_eq!(key_name(&Key::Named(NamedKey::Space)).as_deref(), Some(" "));
         assert_eq!(key_name(&Key::Character("A".into())).as_deref(), Some("a"));
         assert_eq!(key_name(&Key::Dead(None)), None);
+    }
+
+    #[test]
+    fn shortcuts_use_the_physical_key_on_non_latin_layouts() {
+        use winit::keyboard::KeyCode;
+        let none = Modifiers::default();
+        let ctrl = Modifiers { ctrl: true, ..none };
+        let logo = Modifiers { logo: true, ..none };
+        let ru_a = Key::Character("ф".into());
+        let a = PhysicalKey::Code(KeyCode::KeyA);
+        assert_eq!(shortcut_key_name(&ru_a, a, ctrl).as_deref(), Some("a"));
+        assert_eq!(shortcut_key_name(&ru_a, a, logo).as_deref(), Some("a"));
+        assert_eq!(shortcut_key_name(&ru_a, a, none).as_deref(), Some("ф"));
+        let ru_1 = Key::Character("ё".into());
+        assert_eq!(shortcut_key_name(&ru_1, PhysicalKey::Code(KeyCode::Digit1), ctrl).as_deref(), Some("1"));
+        assert_eq!(shortcut_key_name(&Key::Dead(None), PhysicalKey::Code(KeyCode::KeyZ), ctrl).as_deref(), Some("z"));
+        // A Latin layout keeps its logical key: Ctrl+A on AZERTY is the physical Q key.
+        assert_eq!(shortcut_key_name(&Key::Character("a".into()), PhysicalKey::Code(KeyCode::KeyQ), ctrl).as_deref(), Some("a"));
+        // Punctuation and named keys are not remapped.
+        let ru_dot = Key::Character("ю".into());
+        assert_eq!(shortcut_key_name(&ru_dot, PhysicalKey::Code(KeyCode::Period), ctrl).as_deref(), Some("ю"));
+        assert_eq!(shortcut_key_name(&Key::Named(NamedKey::Enter), PhysicalKey::Code(KeyCode::Enter), ctrl).as_deref(), Some("Enter"));
     }
 
     #[test]

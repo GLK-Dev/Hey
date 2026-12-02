@@ -144,7 +144,7 @@ Measured on Windows, release build, `examples/counter` (details in the [Roadmap]
 |---|---|
 | Input to frame, 1080p, CPU backend | 8.6 ms (typical UI) |
 | Cold start to visible window | 137-146 ms warm |
-| Cold start to first frame | 35 ms CPU backend, about 500 ms GPU backend |
+| Cold start to first frame | about 40 ms (the CPU draws first; the GPU takes over when it has started, about 0.5 s later) |
 | Idle redraws | none; the event loop waits for input |
 | GPU frame, 2000 rects incl. readback | 4.1 ms at 1080p, 14.6 ms at 4K |
 
