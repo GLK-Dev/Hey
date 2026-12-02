@@ -159,13 +159,14 @@ impl<Msg: 'static> Harness<Msg> {
         self.frame();
     }
 
-    /// Advances the simulated clock in 16 ms frames until no animation is running (hover and
+    /// Advances the simulated clock in 16 ms frames until no transition is running (hover and
     /// focus effects, fades, smooth scrolls, morphs), so screenshots show the settled state.
+    /// Looping animations (indeterminate progress) never settle and are not waited for.
     /// Panics if animations are still running after 10 simulated seconds.
     pub fn settle(&mut self) {
         self.frame();
         for _ in 0..625 {
-            if !self.ui.animating() {
+            if !self.ui.transitioning() {
                 return;
             }
             self.advance(16);

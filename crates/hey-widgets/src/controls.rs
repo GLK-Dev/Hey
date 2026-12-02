@@ -6,7 +6,7 @@ use crate::widgets::text_style;
 use hey_core::{Callback, Modifiers, MsgSink, NodeId, Point, Rect, Size};
 use hey_draw::{Border, DisplayList, DrawCmd};
 use hey_layout::Style;
-use hey_style::WidgetState;
+use hey_style::{WaitStyle, WidgetState};
 use hey_text::layout;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -317,35 +317,113 @@ impl<Msg: 'static> Widget<Msg> for Slider<Msg> {
     }
 }
 
-/// Progress indicator `0..=1` (display only). The value is changed via [`ProgressBar::set`].
+/// Progress indicator (display only): a fraction `0..=1` set via [`ProgressBar::set`], or an
+/// indeterminate "busy" bar ([`ProgressBar::indeterminate`]) that loops in the theme's wait style
+/// (`Theme::highlight.wait`) while the work has no known length.
 pub struct ProgressBar {
-    value: f32,
+    /// `None` while indeterminate.
+    value: Option<f32>,
 }
-
 impl ProgressBar {
     /// Adds a progress bar `width` px wide; `value` is clamped to `0..=1`.
     pub fn add<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, value: f32, width: f32) -> NodeId {
+        Self::add_with(ui, parent, Some(value.clamp(0.0, 1.0)), width)
+    }
+    /// An indeterminate bar: it animates until [`ProgressBar::set`] gives it a value. Under
+    /// reduced motion (a zero wait cycle) it shows a still pattern instead.
+    pub fn indeterminate<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, width: f32) -> NodeId {
+        Self::add_with(ui, parent, None, width)
+    }
+    fn add_with<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, value: Option<f32>, width: f32) -> NodeId {
         let h = (ui.env.font_px * 0.5).round().max(4.0);
         let width = ui.env.theme.space(width);
-        ui.add_widget(parent, Style::leaf(), ProgressBar { value: value.clamp(0.0, 1.0) }, move |_| Size::new(width, h))
+        ui.add_widget(parent, Style::leaf(), ProgressBar { value }, move |_| Size::new(width, h))
     }
-
-    /// Updates the progress of bar `id`; `value` is clamped to `0..=1`.
+    /// Updates the progress of bar `id` (making an indeterminate bar determinate); `value` is
+    /// clamped to `0..=1`.
     pub fn set<Msg: 'static>(ui: &mut Ui<Msg>, id: NodeId, value: f32) {
-        ui.replace_widget(id, ProgressBar { value: value.clamp(0.0, 1.0) });
+        ui.replace_widget(id, ProgressBar { value: Some(value.clamp(0.0, 1.0)) });
+    }
+    /// Switches the bar to indeterminate.
+    pub fn set_indeterminate<Msg: 'static>(ui: &mut Ui<Msg>, id: NodeId) {
+        ui.replace_widget(id, ProgressBar { value: None });
     }
 }
-
 impl<Msg: 'static> Widget<Msg> for ProgressBar {
     fn a11y(&self) -> Option<A11y> {
-        Some(A11y::new(Role::ProgressBar, "").range(0.0, 1.0, self.value as f64))
+        let a = A11y::new(Role::ProgressBar, "");
+        Some(match self.value {
+            Some(v) => a.range(0.0, 1.0, v as f64),
+            None => a,
+        })
+    }
+    fn ticking(&self) -> bool {
+        self.value.is_none()
     }
     fn paint(&self, env: &Env, rect: Rect, state: WidgetState, out: &mut DisplayList) {
         let p = &env.theme.palette;
         out.push(DrawCmd::fill(rect, p.line));
-        if self.value > 0.0 {
-            let c = if state.disabled() { p.text_disabled } else { p.focus };
-            out.push(DrawCmd::fill(env.flip(Rect::new(rect.x, rect.y, rect.w * self.value, rect.h), rect), c));
+        let c = if state.disabled() { p.text_disabled } else { p.focus };
+        match self.value {
+            Some(v) if v > 0.0 => out.push(DrawCmd::fill(env.flip(Rect::new(rect.x, rect.y, rect.w * v, rect.h), rect), c)),
+            Some(_) => {}
+            None => paint_wait(env, rect, c, out),
         }
     }
 }
+
+/// The looping pattern of an indeterminate bar. Its phase comes from [`Env::clock_ms`], so a
+/// frame depends only on the ticks so far; a zero wait cycle (reduced motion) draws a still frame.
+fn paint_wait(env: &Env, rect: Rect, c: hey_core::Color, out: &mut DisplayList) {
+    let hl = &env.theme.highlight;
+    let period = hl.wait_period_ms as f64;
+    let phase = (period > 0.0).then(|| (env.clock_ms().rem_euclid(period) / period) as f32);
+    match hl.wait {
+        WaitStyle::Segment => {
+            // A segment 30% wide sweeps across in reading direction; still, it rests centred.
+            let sw = rect.w * 0.3;
+            let x0 = rect.x + (phase.unwrap_or(0.5) * 1.3 - 0.3) * rect.w;
+            let (l, r) = (x0.max(rect.x), (x0 + sw).min(rect.right()));
+            if r > l {
+                out.push(DrawCmd::fill(env.flip(Rect::new(l, rect.y, r - l, rect.h), rect), c));
+            }
+        }
+        WaitStyle::Trail => {
+            // A lit cell steps along a row of cells, trailing three fading ones; still, the
+            // last cells are lit.
+            let (cw, gap) = ((rect.h * 2.0).max(6.0), 2.0);
+            let n = (((rect.w + gap) / (cw + gap)).floor() as i32).max(1);
+            let head = phase.map_or(n - 1, |ph| ((ph * n as f32) as i32).min(n - 1));
+            for i in 0..n {
+                let d = (head - i).rem_euclid(n);
+                if d >= TRAIL_CELLS {
+                    continue;
+                }
+                let a = (255.0 * (1.0 - d as f32 / TRAIL_CELLS as f32)).round() as u8;
+                let cell = Rect::new(rect.x + i as f32 * (cw + gap), rect.y, cw, rect.h);
+                out.push(DrawCmd::fill(env.flip(cell, rect), c.with_alpha(((c.a as u32 * a as u32) / 255) as u8)));
+            }
+        }
+        WaitStyle::Stripes => {
+            // 45-degree stripes drift in reading direction, clipped to the bar.
+            let s = (rect.h * 2.0).max(8.0);
+            let off = phase.unwrap_or(0.0) * s;
+            let mirror = |x: f32| if env.rtl() { 2.0 * rect.x + rect.w - x } else { x };
+            out.push(DrawCmd::ClipPush(rect));
+            let mut x = rect.x - rect.h - s + off;
+            while x < rect.right() {
+                out.push(DrawCmd::Line {
+                    a: Point::new(mirror(x), rect.bottom()),
+                    b: Point::new(mirror(x + rect.h), rect.y),
+                    width: s * 0.35,
+                    color: c,
+                });
+                x += s;
+            }
+            out.push(DrawCmd::ClipPop);
+        }
+    }
+}
+
+/// Lit cells of the trail wait style: the head and the fading ones behind it.
+const TRAIL_CELLS: i32 = 4;

@@ -9,7 +9,7 @@ use hey_motion::{Motion, Scroller};
 use hey_style::{FocusStyle, Highlight, HoverStyle, Theme, Transition, WidgetState};
 use hey_text::{FontId, Fonts};
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -31,9 +31,17 @@ pub struct Env {
     /// UI direction (see [`Ui::set_direction`]): wrapped text aligns to the right in `Rtl` and
     /// controls that draw their parts by hand (check boxes, switches, sliders) mirror them.
     pub direction: Direction,
+    /// Animation clock in ms, advanced only by [`Ui::tick`] so frames stay reproducible.
+    clock: Cell<f64>,
 }
 
 impl Env {
+    /// Milliseconds of animation time [`Ui::tick`] has advanced so far. Looping animations
+    /// (indeterminate progress) derive their phase from it, so a frame depends only on the ticks.
+    pub fn clock_ms(&self) -> f64 {
+        self.clock.get()
+    }
+
     /// True if the UI runs right to left.
     pub fn rtl(&self) -> bool {
         self.direction.is_rtl()
@@ -50,11 +58,17 @@ impl Env {
     }
 }
 
-/// Widget behavior. State (hover/pressed/focus/disabled) is kept by `Ui`.
+/// A node's behaviour: painting, input, focus and accessibility. State
+/// (hover/pressed/focus/disabled) is kept by `Ui`.
 pub trait Widget<Msg> {
-    /// A node's behaviour: painting, input, focus and accessibility.
-    fn paint(&self, env: &Env, rect: Rect, state: WidgetState, out: &mut DisplayList);
     /// Paints the widget into `rect`.
+    fn paint(&self, env: &Env, rect: Rect, state: WidgetState, out: &mut DisplayList);
+    /// True while the widget shows a looping animation driven by [`Env::clock_ms`]
+    /// (an indeterminate progress bar); [`Ui::animating`] then keeps requesting frames.
+    fn ticking(&self) -> bool {
+        false
+    }
+    /// Whether the widget takes keyboard focus (Tab order).
     fn focusable(&self) -> bool {
         false
     }
@@ -264,7 +278,7 @@ impl<Msg: 'static> Ui<Msg> {
         let font_px = theme.font_px();
         Ui {
             tree: LayoutTree::new(Style::column()),
-            env: Rc::new(Env { theme, fonts, chain, font_px, icons: RefCell::default(), direction: Direction::Ltr }),
+            env: Rc::new(Env { theme, fonts, chain, font_px, icons: RefCell::default(), direction: Direction::Ltr, clock: Cell::new(0.0) }),
             sink,
             nodes: HashMap::new(),
             keys: HashMap::new(),
@@ -315,6 +329,7 @@ impl<Msg: 'static> Ui<Msg> {
             font_px,
             icons: RefCell::new(icons),
             direction,
+            clock: Cell::new(self.env.clock.get()),
         });
     }
 
@@ -726,11 +741,26 @@ impl<Msg: 'static> Ui<Msg> {
         for (_, e) in self.hover_fx.iter_mut().chain(self.focus_fx.iter_mut()) {
             *e += dt_ms;
         }
+        self.env.clock.set(self.env.clock.get() + dt_ms as f64);
         self.animating()
     }
 
-    /// True while a hover/press/focus crossfade, a hover or focus effect, a smooth scroll or a layout morph is running.
+    /// True while anything moves: a transition (see [`Ui::transitioning`]) or a looping
+    /// animation such as an indeterminate progress bar. Keep requesting frames while true.
     pub fn animating(&self) -> bool {
+        self.transitioning() || self.looping()
+    }
+
+    /// True while a looping animation runs: a [`Widget::ticking`] widget is present and the
+    /// theme's wait cycle is not zero (reduced motion draws a still pattern instead).
+    pub fn looping(&self) -> bool {
+        self.env.theme.highlight.wait_period_ms > 0.0 && self.nodes.values().any(|n| n.widget.ticking())
+    }
+
+    /// True while a finite animation runs: a hover/press/focus crossfade, a hover or focus effect,
+    /// a smooth scroll or a layout morph. Unlike [`Ui::animating`] it ignores looping animations,
+    /// so tests can wait for it to become false before taking a screenshot.
+    pub fn transitioning(&self) -> bool {
         let hl = &self.env.theme.highlight;
         let hover = self.hover_fx.is_some_and(|(_, e)| hl.hover != HoverStyle::Fill && e < hl.hover_ms);
         let focus = self.focus_fx.is_some_and(|(_, e)| e < focus_span(hl));

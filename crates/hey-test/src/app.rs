@@ -94,7 +94,7 @@ impl<M: 'static, Msg: Send + 'static> TestApp<M, Msg> {
             self.rt.tick();
             self.collect_msgs();
             for _ in 0..MAX_ANIM_STEPS {
-                if !self.rt.ui.animating() {
+                if !self.rt.ui.transitioning() {
                     break;
                 }
                 self.rt.ui.tick(ANIM_STEP_MS);
