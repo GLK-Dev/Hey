@@ -148,24 +148,25 @@ fn time_travel_rewinds_100_messages_without_rerunning_commands() {
     rt.frame(vp);
     let r0 = rt.ui.tree.rect(rt.ui.tree.children(rt.ui.root())[0]);
     let p = Point::new(r0.x + 3.0, r0.y + 3.0);
-    for _ in 0..120 {
+    // Wait for each command's result, so history is a fixed Inc, Noop, Inc, Noop, ... sequence
+    // that does not depend on how long the settle loop happens to run.
+    for i in 1..=120 {
         click(&mut rt, p);
         rt.frame(vp);
-    }
-    // Let background results arrive, then settle.
-    let t = Instant::now();
-    while rt.pending() && t.elapsed() < Duration::from_secs(5) {
-        rt.tick();
-        std::thread::sleep(Duration::from_millis(2));
+        let t = Instant::now();
+        while rt.history_len() < 2 * i && t.elapsed() < Duration::from_secs(5) {
+            rt.tick();
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     assert_eq!(rt.model().0, 120);
     let (len, runs_before) = (rt.history_len(), runs.get());
-    assert!(len >= 120);
+    assert_eq!(len, 240);
     for _ in 0..100 {
         assert!(rt.time_travel_seek(Seek::Back));
     }
     assert_eq!(rt.history_cursor(), len - 100);
-    assert!(rt.model().0 < 120);
+    assert_eq!(rt.model().0, 70);
     assert_eq!(runs.get(), runs_before, "update must not run again");
     assert_eq!(rt.history_len(), len, "stepping adds no history");
     assert!(rt.ui.note().is_some());

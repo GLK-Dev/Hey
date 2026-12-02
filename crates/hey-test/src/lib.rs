@@ -159,6 +159,20 @@ impl<Msg: 'static> Harness<Msg> {
         self.frame();
     }
 
+    /// Advances the simulated clock in 16 ms frames until no animation is running (hover and
+    /// focus effects, fades, smooth scrolls, morphs), so screenshots show the settled state.
+    /// Panics if animations are still running after 10 simulated seconds.
+    pub fn settle(&mut self) {
+        self.frame();
+        for _ in 0..625 {
+            if !self.ui.animating() {
+                return;
+            }
+            self.advance(16);
+        }
+        panic!("Harness::settle: animations still running after 10 s");
+    }
+
     /// Start recording every event sent through the harness, with timestamps from [`advance`](Self::advance).
     /// Events already sent are not included; start before the first interaction.
     pub fn start_recording(&mut self) {

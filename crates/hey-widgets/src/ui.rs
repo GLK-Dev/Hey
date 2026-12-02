@@ -3,10 +3,10 @@
 use crate::a11y::{A11y, A11yAction, A11yNode, A11yTree};
 use crate::scrollbar::{self, Bar};
 use hey_core::{Callback, Key, Modifiers, MouseButton, MsgSink, NodeId, Point, Rect, Size, UiEvent};
-use hey_draw::{Border, DisplayList, DrawCmd};
+use hey_draw::{Border, DisplayList, DrawCmd, Shadow};
 use hey_layout::{Direction, LayoutTree, Style};
 use hey_motion::{Motion, Scroller};
-use hey_style::{Theme, Transition, WidgetState};
+use hey_style::{FocusStyle, Highlight, HoverStyle, Theme, Transition, WidgetState};
 use hey_text::{FontId, Fonts};
 use std::any::Any;
 use std::cell::RefCell;
@@ -223,6 +223,10 @@ pub struct Ui<Msg> {
     note: Option<String>,
     /// Timings and counts of the last `paint`.
     stats: FrameStats,
+    /// Hovered focusable node and ms since the hover began (drives the theme's hover effect).
+    hover_fx: Option<(NodeId, f32)>,
+    /// Focused node and ms since it gained focus (drives the focus ring entrance).
+    focus_fx: Option<(NodeId, f32)>,
 }
 
 /// Timings and counts of the last [`Ui::paint`], for diagnostics overlays and logs.
@@ -284,6 +288,8 @@ impl<Msg: 'static> Ui<Msg> {
             inspector: None,
             note: None,
             stats: FrameStats::default(),
+            hover_fx: None,
+            focus_fx: None,
             queue: Overlays(Rc::new(RefCell::new(Queue { next: 0, open: Vec::new(), close: Vec::new(), viewport: Size::new(0.0, 0.0) }))),
         }
     }
@@ -717,12 +723,29 @@ impl<Msg: 'static> Ui<Msg> {
         for m in self.morphs.values_mut() {
             m.tick(dt_ms);
         }
+        for (_, e) in self.hover_fx.iter_mut().chain(self.focus_fx.iter_mut()) {
+            *e += dt_ms;
+        }
         self.animating()
     }
 
-    /// True while a hover/press/focus crossfade, a smooth scroll or a layout morph is running.
+    /// True while a hover/press/focus crossfade, a hover or focus effect, a smooth scroll or a layout morph is running.
     pub fn animating(&self) -> bool {
-        !self.fades.is_empty() || !self.scrolls.is_empty() || self.morphs.values().any(|m| !m.is_settled())
+        let hl = &self.env.theme.highlight;
+        let hover = self.hover_fx.is_some_and(|(_, e)| hl.hover != HoverStyle::Fill && e < hl.hover_ms);
+        let focus = self.focus_fx.is_some_and(|(_, e)| e < focus_span(hl));
+        hover || focus || !self.fades.is_empty() || !self.scrolls.is_empty() || self.morphs.values().any(|m| !m.is_settled())
+    }
+
+    /// Restarts the hover and focus effect clocks when the hovered or focused node changes.
+    fn sync_fx(&mut self) {
+        let hover = self.hover.filter(|h| self.nodes.get(h).is_some_and(|n| !n.disabled && n.widget.focusable()));
+        if self.hover_fx.map(|(n, _)| n) != hover {
+            self.hover_fx = hover.map(|h| (h, 0.0));
+        }
+        if self.focus_fx.map(|(n, _)| n) != self.focus {
+            self.focus_fx = self.focus.map(|f| (f, 0.0));
+        }
     }
 
     /// Turns layout morphing on or off for one node (what [`crate::View::morph`] sets during reconciliation).
@@ -1014,6 +1037,7 @@ impl<Msg: 'static> Ui<Msg> {
     }
 
     fn paint_logical(&mut self, viewport: Size) -> DisplayList {
+        self.sync_fx();
         {
             let _span = tracing::info_span!("layout").entered();
             let start = Instant::now();
@@ -1049,6 +1073,10 @@ impl<Msg: 'static> Ui<Msg> {
                 let st = self.state_of(id);
                 self.track_state(id, st);
                 let n = &self.nodes[&id];
+                let hover_fx = self.hover_fx.filter(|&(h, _)| h == id).map(|(_, e)| e);
+                if let Some(e) = hover_fx {
+                    self.paint_hover(rect, e, true, &mut out);
+                }
                 match self.fades.get(&id) {
                     Some(f) => {
                         let (mut a, mut b) = (DisplayList::new(), DisplayList::new());
@@ -1060,8 +1088,12 @@ impl<Msg: 'static> Ui<Msg> {
                     }
                     None => n.widget.paint(&self.env, rect, st, &mut out),
                 }
+                if let Some(e) = hover_fx {
+                    self.paint_hover(rect, e, false, &mut out);
+                }
                 if st.focused() {
-                    self.paint_focus(rect, &mut out);
+                    let e = self.focus_fx.filter(|&(f, _)| f == id).map_or(f32::INFINITY, |(_, e)| e);
+                    self.paint_focus(rect, e, &mut out);
                 }
             }
             if self.tree.style(id).is_some_and(|s| s.clip) {
@@ -1217,21 +1249,98 @@ impl<Msg: 'static> Ui<Msg> {
         self.tree.scroll_by(id, dx, dy)
     }
 
-    fn paint_focus(&self, rect: Rect, out: &mut DisplayList) {
+    /// Focus ring of `rect`, `elapsed` ms after the node gained focus, in the theme's focus style.
+    fn paint_focus(&self, rect: Rect, elapsed: f32, out: &mut DisplayList) {
         let t = &self.env.theme;
-        let o = t.focus_offset + t.focus_width / 2.0;
-        let r = Rect::new(rect.x - o, rect.y - o, rect.w + 2.0 * o, rect.h + 2.0 * o);
-        out.push(DrawCmd::Rect {
-            rect: r,
+        let hl = &t.highlight;
+        let mut o = t.focus_offset + t.focus_width / 2.0;
+        let ring = |o: f32, color: hey_core::Color| DrawCmd::Rect {
+            rect: Rect::new(rect.x - o, rect.y - o, rect.w + 2.0 * o, rect.h + 2.0 * o),
             fill: hey_core::Color::TRANSPARENT,
-            border: Some(Border { width: t.focus_width, color: t.palette.focus }),
+            border: Some(Border { width: t.focus_width, color }),
             chamfer: t.chamfer_small(),
             shadow: None,
-        });
+        };
+        match hl.focus {
+            FocusStyle::Ring => {}
+            FocusStyle::Contract => {
+                if hl.focus_ms > 0.0 && elapsed < hl.focus_ms {
+                    o += FOCUS_CONTRACT_PX * (1.0 - t.easing.apply(elapsed / hl.focus_ms));
+                }
+            }
+            FocusStyle::Blink => {
+                // Phases of `focus_ms`: on, off, on, off, ... then on for good.
+                if elapsed < focus_span(hl) && (elapsed / hl.focus_ms) as u32 % 2 == 1 {
+                    return;
+                }
+            }
+            FocusStyle::Double => out.push(ring(o + t.focus_width + 2.0, t.palette.focus.with_alpha(150))),
+        }
+        out.push(ring(o, t.palette.focus));
+    }
+
+    /// Hover effect of a focusable node, `elapsed` ms after the pointer entered it.
+    /// `under` paints the part drawn below the widget (the glow); otherwise the part on top.
+    fn paint_hover(&self, rect: Rect, elapsed: f32, under: bool, out: &mut DisplayList) {
+        let t = &self.env.theme;
+        let hl = &t.highlight;
+        let color = hl.hover_color.unwrap_or(t.palette.accent);
+        let p = if hl.hover_ms > 0.0 { (elapsed / hl.hover_ms).min(1.0) } else { 1.0 };
+        let alpha = |max: f32| (max * p).round() as u8;
+        match (hl.hover, under) {
+            (HoverStyle::Glow, true) if hl.glow_blur > 0.0 => out.push(DrawCmd::Rect {
+                rect,
+                fill: hey_core::Color::TRANSPARENT,
+                border: None,
+                chamfer: t.chamfer_small(),
+                shadow: Some(Shadow { offset: Point::new(0.0, 0.0), blur: hl.glow_blur, color: color.with_alpha(alpha(200.0)) }),
+            }),
+            (HoverStyle::Glow, false) => out.push(DrawCmd::Rect {
+                rect,
+                fill: hey_core::Color::TRANSPARENT,
+                border: Some(Border { width: 1.0, color: color.with_alpha(alpha(255.0)) }),
+                chamfer: t.chamfer_small(),
+                shadow: None,
+            }),
+            (HoverStyle::Sweep, false) if p < 1.0 => {
+                // A 45-degree band crosses the control once, in reading direction.
+                let k = t.easing.apply(p);
+                let k = if self.env.rtl() { 1.0 - k } else { k };
+                let cx = rect.x - rect.h + k * (rect.w + 2.0 * rect.h);
+                out.push(DrawCmd::ClipPush(rect));
+                out.push(DrawCmd::Line {
+                    a: Point::new(cx - rect.h / 2.0, rect.y + rect.h),
+                    b: Point::new(cx + rect.h / 2.0, rect.y),
+                    width: (rect.h * 0.4).max(6.0),
+                    color: color.with_alpha(110),
+                });
+                out.push(DrawCmd::ClipPop);
+            }
+            (HoverStyle::Gloss, false) => out.push(DrawCmd::Rect {
+                rect: Rect::new(rect.x + 1.0, rect.y + 1.0, (rect.w - 2.0).max(0.0), (rect.h / 2.0 - 1.0).max(0.0)),
+                fill: hey_core::Color::rgba(255, 255, 255, alpha(46.0)),
+                border: None,
+                chamfer: (t.chamfer_small() - 1.0).max(0.0),
+                shadow: None,
+            }),
+            _ => {}
+        }
     }
 
     /// Topmost node at `p`, if any.
     pub fn hit(&self, p: Point) -> Option<NodeId> {
         self.tree.hit_test(p)
+    }
+}
+
+/// How far a contracting focus ring starts outside its resting place, in px.
+const FOCUS_CONTRACT_PX: f32 = 6.0;
+
+/// How long the focus ring entrance of `hl` runs, in ms (zero when it appears at once).
+fn focus_span(hl: &Highlight) -> f32 {
+    match hl.focus {
+        FocusStyle::Contract => hl.focus_ms,
+        FocusStyle::Blink => 2.0 * hl.focus_blinks as f32 * hl.focus_ms,
+        FocusStyle::Ring | FocusStyle::Double => 0.0,
     }
 }

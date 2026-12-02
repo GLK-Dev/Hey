@@ -18,6 +18,7 @@ fn click_type_undo_screenshot() {
 
     h.type_text("Hello");
     assert_eq!(h.messages().last().unwrap(), "Hello");
+    h.settle();
     h.screenshot(GOLDEN, "typed");
 
     h.undo();
@@ -48,6 +49,7 @@ fn hidpi_screenshot_at_scale_two() {
     h.click_at(hey_core::Point::new((r.x + r.w * 0.5) * 2.0, (r.y + r.h * 0.5) * 2.0));
     assert_eq!(h.ui.focused(), Some(input));
     h.type_text("Hello");
+    h.settle();
     h.screenshot(GOLDEN, "typed_2x");
 }
 
@@ -155,6 +157,7 @@ fn committed_session_replays() {
         h.click_at(hey_core::Point::new(30.0, 30.0));
         h.advance(50);
         h.type_text("Hey");
+        h.settle();
         h.checkpoint();
         std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
         h.stop_recording().save(path).unwrap();
