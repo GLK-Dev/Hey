@@ -1,6 +1,6 @@
-# Roadmap after Phase 10
+# Roadmap
 
-Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). This document orders the remaining work into releases. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
+Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0 and 0.2.1 (2026-12-02). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
 
 ## Measured targets (Windows, release, `examples/counter`)
 
@@ -14,7 +14,11 @@ Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). T
 
 Open measurement gaps: Linux and macOS numbers and a first-frame marker (the window-handle probe above is approximate).
 
-## 0.1.0: release gate
+## Current status (0.2.1, 2026-12-02)
+
+0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. Open items from the sections below are carried into the release plan.
+
+## 0.1.0 release gate (open items moved to 0.3.0 and 0.8.0)
 
 Goal: the first publishable version.
 
@@ -31,7 +35,7 @@ Deferred by the owner (2026-11-26): crates.io work (name check, `cargo package` 
 - [ ] Publish in dependency order: core, draw, layout, style, text, i18n, icons, render-cpu, render-gpu, widgets, shell, test. Needs owner approval and a crates.io token.
 - [ ] Manual QA that tests cannot cover: Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, a screen reader, `auto_theme` with a real OS switch, macOS Cmd shortcuts.
 
-## 0.2: everyday widgets and input
+## Everyday widgets and input (shipped in 0.2.0)
 
 Goal: enough to build a real application.
 
@@ -43,7 +47,7 @@ Goal: enough to build a real application.
 - [x] Hover/press/focus crossfade for every widget (`Ui::tick`, `Ui::animating`, `DisplayList::blend`); the shell redraws every 16 ms while it runs, and otherwise sleeps until a message, a timer deadline or a cross-thread wake. Off with reduced motion.
 - [x] Slice sizes: `themes.json` is the source of truth per theme (8/16/18, zeta-remastered 4/8/14).
 
-## 0.3: platform
+## Platform (partly shipped in 0.2.0; open items in 0.3.0)
 
 Goal: native feel on every OS. Needs hardware or CI runners per OS.
 
@@ -54,7 +58,7 @@ Goal: native feel on every OS. Needs hardware or CI runners per OS.
 - [x] Native queries for high contrast and reduced motion: done on Windows (`SystemParametersInfoW`); macOS and Linux still use the `HEY_HIGH_CONTRAST` / `HEY_REDUCE_MOTION` env flags.
 - [~] Multi-window: `hey-shell` routes events per window (`WindowKey`, `take_new_windows`, `window_closed`; example `multi_window`), and the MVU `App` runtime uses it (`window_view`, `Command::open_window`). Covered by a headless test; not checked by hand on a real desktop.
 
-## 0.4: text
+## Text (shipped in 0.2.0)
 
 Goal: correct text in every script.
 
@@ -88,12 +92,106 @@ Hey's unusual base is a pure display list, a byte-deterministic CPU rasterizer a
 
 Order: 4 (mostly done), 1, 3, 5, 6, 7, 8, 2, 9, 10.
 
+## Release plan after 0.2.1
+
+Each release has a goal, a scope and an acceptance check. Items left over move to the next release with a note rather than blocking it. Versions are minor bumps under `API_POLICY.md`; breaking changes stay allowed until 0.8.0.
+
+### 0.3.0: Linux platform and release hygiene
+
+Goal: Linux is a supported platform checked by hand, and a release is one tag push.
+
+- [ ] Ubuntu manual QA (GNOME, Wayland and X11): `rfd` file dialogs, drag and drop of files, clipboard, multi-window, IME with ibus, `auto_theme` with a real OS switch.
+- [ ] Windows manual QA: dark title bar on a light OS theme, Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, a Narrator/NVDA smoke test.
+- [ ] Linux native queries: high contrast and reduced motion from the XDG desktop portal (`org.freedesktop.appearance`: `color-scheme`, `contrast`) and GNOME `enable-animations`; the `HEY_*` env flags stay as overrides.
+- [ ] A first-frame marker in `Runtime::stats`; cold start and idle numbers for Linux in the targets table.
+- [ ] CI: a `cargo doc --workspace --no-deps` gate with `RUSTDOCFLAGS=-D warnings`, and a `cargo package` dry run (`hey-core` in full, the other crates with `--list` until their dependencies are published).
+- [ ] A release workflow on `v*` tags that creates the GitHub Release with notes taken from `CHANGELOG.md`.
+- [ ] macOS documented as unsupported until hardware is available (README, site, wiki).
+
+Acceptance: every platform item above is checked or documented as unsupported, and v0.3.0 is published by the release workflow.
+
+### 0.4.0: widgets for real applications
+
+Goal: a desktop tool can be built without custom widgets.
+
+- [ ] `Table`: header row, sorting, resizable columns, keyed rows, multi-select, full keyboard support.
+- [ ] `TreeView`: expand/collapse, keyed and lazily loaded children, arrow keys mirrored in RTL.
+- [ ] `MenuBar` and context menus on top of `Menu`: mnemonics, accelerators, Alt to open.
+- [ ] Command palette: fuzzy search over registered commands, Ctrl+Shift+P.
+- [ ] `Splitter`: draggable, keyboard resizable, persisted ratio.
+- [ ] `NumberInput` (locale formatting through `hey-i18n`) and `DatePicker`.
+- [ ] Every new widget ships with accessibility roles, RTL, a clean `Harness::audit`, theme highlight effects, a cookbook entry and a gallery screen.
+
+Acceptance: `examples/explorer`, a file browser built only from library widgets, passes `Harness::audit` and the text-scale and direction matrices.
+
+### 0.5.0: performance and large data
+
+Goal: large data stays inside the frame budget.
+
+- [ ] Virtualized `List` and `Table`: only visible rows are built, laid out and painted.
+- [ ] Tile damage tracking (the tile item of Phase 13 in `DEVELOPMENT_PLAN.md`): dirty tiles on the CPU, scissored redraw on the GPU.
+- [ ] Incremental line layout in `TextArea` for 1 MB documents.
+- [ ] A performance budget in CI: criterion thresholds (warn at +10%, fail at +25%) and a binary size report.
+
+Acceptance: a 100k-row table renders at 16 ms per frame or less on the CPU backend at 1080p, and a partial update repaints less than half of the pixels.
+
+### 0.6.0: accessibility completion
+
+Goal: every control is usable from the keyboard and a screen reader.
+
+- [ ] Arrow-key navigation with a roving tab index inside composite widgets (Differentiator 4).
+- [ ] `Harness::audit` checks a keyboard path to every control; the cookbook example fails CI on a violation.
+- [ ] Screen reader QA with NVDA, Narrator and Orca through AccessKit, including live-region announcements for `Toast`.
+- [ ] Text scale read from the OS on Windows and Linux.
+
+Acceptance: an NVDA session completes the main flows of `examples/explorer`.
+
+### 0.7.0: motion and text polish
+
+Goal: close the open items of Phase 12 and the differentiators.
+
+- [ ] Layout morph of size, chamfer, colour and opacity (position is done).
+- [ ] Touch drag and fling velocity fed into `Scroller`.
+- [ ] Multi-channel MSDF glyphs; variable-font axes bound to springs, hover and scroll speed.
+- [ ] RTL: horizontal scroll offsets, glyph mirroring (checkmarks, arrows), control mirroring and text alignment for subtree direction overrides (Differentiator 5).
+- [ ] Pointer drag of dock tabs (Differentiator 9).
+- [ ] Shaping across whitespace and `y_offset` support.
+
+Acceptance: every listed item has a golden or behaviour test, and the gallery shows each effect.
+
+### 0.8.0: API freeze candidate
+
+Goal: the Public tier is ready to be frozen.
+
+- [ ] Sign-off of the `API_POLICY.md` checklist for `hey-core`, `hey-style`, `hey-layout`, `hey-widgets` and `hey-shell`; deprecate instead of removing from here on.
+- [ ] `cargo-semver-checks` in CI.
+- [ ] Complete docs: rustdoc examples on the main types, cookbook, wiki and site in sync.
+- [ ] A tested MSRV policy in CI.
+- [ ] crates.io: name check and publishing in dependency order (needs owner approval and a token).
+
+Acceptance: semver checks pass in CI and every public crate is published.
+
+### 0.9.0 and 1.0.0
+
+- 0.9.0 is the release candidate: fixes and docs only.
+- 1.0.0 follows when the criteria below hold, after two consecutive minor releases without breaking changes in the Public tier.
+
+OPEN QUESTION: Is a GitHub-hosted macOS runner enough to list macOS as supported without local hardware for manual QA?
+
+OPEN QUESTION: Should crates.io publishing happen at 0.8.0 as planned, or earlier to reserve the names?
+
 ## 1.0 criteria
 
 - The review checklist passes for `hey-core`, `hey-style`, `hey-layout`, `hey-widgets`, `hey-shell`.
-- All 0.2 items done; platform items done or explicitly documented as unsupported.
+- All items of 0.3.0-0.8.0 done or moved to After 1.0 with a note; platform items done or documented as unsupported (macOS until hardware is available).
 - Two consecutive minor releases without breaking changes in the Public tier.
 
 ## After 1.0
 
-See Phase 11 in `DEVELOPMENT_PLAN.md`: vello backend, reactive signals and a `ui!{}` macro, web and mobile. Docking and the devtools inspector, once planned for after 1.0, are already done (see the Differentiators track above).
+- Phase 13: `vello` rich vector path, 2.5D transforms, `DrawCmd::CustomPass` for embedded `wgpu` viewports.
+- Phase 16 developer experience: reactive signals, a `ui!{}` macro, live reload of views and shaders, a DevTools studio.
+- Phase 16: `InfiniteCanvas` with 50k+ nodes; wasm with WebGPU, then mobile.
+- Phase 15: `hey-remote`, a networked `DisplayList`.
+- macOS menu bar, text-scale reader and manual QA once a Mac is available.
+
+Docking and the devtools inspector, once planned for after 1.0, are already done (see the Differentiators track above).

@@ -124,7 +124,7 @@ Linux and macOS numbers are not measured yet.
 
 ## Platforms
 
-Windows is the primary target and the only platform with manual QA so far. Linux and macOS go through winit, but native integration there (macOS menu bar, Linux file dialogs, clipboard) is still planned; macOS is not in CI yet. See the [Roadmap](Docs/ROADMAP.md).
+Windows is the primary target and the only platform with manual QA so far. Linux and macOS go through winit. Linux is in CI; manual QA of its native integration (file dialogs, drag and drop, clipboard, IME) is planned for 0.3.0. macOS is not in CI and has no manual QA yet. See the [Roadmap](Docs/ROADMAP.md).
 
 ## Contributing
 

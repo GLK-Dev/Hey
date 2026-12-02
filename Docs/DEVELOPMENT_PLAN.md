@@ -204,7 +204,7 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 - [~] `cargo doc`, гайд «Начало работы», Cookbook, API-ревью, semver-политика, CHANGELOG. Done: `cargo doc` без предупреждений, `Docs/GETTING_STARTED.md`, `Docs/COOKBOOK.md`, `Docs/API_POLICY.md` (semver + чеклист), `CHANGELOG.md`. Deferred: фактический API-ревью по чеклисту (`#[non_exhaustive]`, типизированные ошибки, docs на всех pub-элементах).
 - [~] Лицензия, публикация на crates.io (`0.1` → `0.x` → `1.0`). Done: `LICENSE.md` (GUIL 1.0, non-commercial; was MIT), package metadata (description, repository, keywords), path deps with versions, assets embedded inside crates (`hey-text/assets` font, `hey-style/assets/themes.json`, sync tests vs `design/`), `cargo package -p hey-core` verified. Deferred: actual `cargo publish` in dependency order (needs owner approval), API review before 0.2.
 
-Дальнейший план по релизам (0.1 → 1.0): `Docs/ROADMAP.md`.
+Release plan after 0.2.1 (0.3.0 to 1.0, with goals and acceptance criteria): `Docs/ROADMAP.md`.
 
 ### Инновационная программа (после v1.0): «фреймворк, которого нет ни у кого»
 
@@ -252,10 +252,12 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 - [~] **Shared-Element / Layout Morphing поверх MVU-арены:**
   - Автоматический плавный морфинг `Rect`, фаски `chamfer`, цвета и прозрачности при перемещении узла между контейнерами по общему `Key` в `Reconcile`.
   - Status: position done (`View::morph`, also across parents); size, chamfer, colour and opacity are open.
+  - Planned: 0.7.0 (see `Docs/ROADMAP.md`).
 - [~] **MSDF/SDF-глифы и вариативные шрифты (Variable Fonts) на GPU:**
   - Многоканальные SDF-глифы для бесконечного зума и плавных анимаций масштаба/поворота текста без перерастеризации атласа.
   - Поддержка осей вариативных шрифтов (`wght`, `wdth`, `opsz`, `slnt`) с привязкой к пружинной физике, ховеру, скорости скролла и ширине контейнера.
   - Status: single-channel SDF glyphs (`Fonts::sdf`, GPU SDF text from 48 px, `GpuRenderer::set_sdf_text`) and variable-font instances (`Fonts::axes`, `Fonts::add_instance`) done; multi-channel MSDF and binding axes to springs/hover/scroll are open.
+  - Planned: 0.7.0 (see `Docs/ROADMAP.md`).
 
 ### Фаза 13. Гибридный рендер-стек: SDF + Compute Vector + 2.5D/3D и Tile Damage Tracking
 *Цель: один `DisplayList` обслуживает и лёгкие UI-виджеты, и сложнейшую векторную/3D-графику на 120–240 FPS.*
@@ -266,6 +268,7 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
   - *2.5D/3D Spatial & Custom Viewport Layer:* перспективные 2.5D-трансформации карточек (tilt, глубина, z-тени) и `DrawCmd::CustomPass` / `Scene3D` для бесшовного встраивания пользовательских `wgpu`-вьюпортов (3D-сцены, графики на миллионы точек, видео) с общим клиппингом и оверлеями.
 - [ ] **Tile-based Dirty-Rect & Damage Tracking:**
   - Разбиение кадра на тайлы с кэшированием неизменившихся участков и частичным рендером/композитингом (радикальная экономия CPU/GPU и батареи на 4K/HiDPI).
+  - Planned: 0.5.0 (see `Docs/ROADMAP.md`); the three-tier pipeline above comes after 1.0.
 
 ### Фаза 14. AI-Native & Agent-First UI (`hey-agent`)
 *Цель: первое нативное Rust-семейство приложений, которое AI-агенты понимают и контролируют нативно, без хрупкого парсинга скриншотов.*
@@ -393,16 +396,26 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 | **M10** (Ф14) | AI-Native (`hey-agent` + MCP) | внешний AI-агент проходит сквозной сценарий в приложении через встроенный MCP без скриншотов |
 | **M11** (Ф15) | сетевой `DisplayList` (`hey-remote`) | headless-сервер рендерится в удалённом клиенте на 4K/60+ FPS при трафике дельт в килобайты |
 | **M12** (Ф16) | `InfiniteCanvas`, DevTools, WASM | 50k+ узлов на бесконечном холсте, live-reload шейдеров, веб-демо на WebGPU |
+| **M13** (0.3.0) | Linux QA, native queries, release workflow | Ubuntu QA checklist passes; v0.3.0 published by the tag workflow |
+| **M14** (0.4.0) | `Table`, `TreeView`, menus, command palette | `examples/explorer` built only from library widgets, clean audit |
+| **M15** (0.5.0) | virtualization, tile damage, perf budget in CI | 100k-row table at 16 ms or less on CPU at 1080p; partial updates repaint under 50% of pixels |
+| **M16** (0.6.0) | roving tab index, screen reader QA | NVDA session completes `examples/explorer` |
+| **M17** (0.7.0) | morph, MSDF, RTL and dock polish | every item covered by a test and shown in `gallery` |
+| **M18** (0.8.0) | API freeze candidate, crates.io | `cargo-semver-checks` green, crates published |
+| **M19** (1.0) | stable Public tier | two minor releases without breaking changes |
 
 ---
 
-## 9. Ближайшие 2 недели (конкретные шаги)
+## 9. Next steps (0.3.0)
 
-1. День 1–2: workspace + CI; прототип в `examples/prototype_monolith`, проверить `cargo run`.
-2. День 3–4: `hey-core` (геометрия, арена с generation, тесты).
-3. День 5–7: `hey-draw` (`DrawCmd`, `DisplayList`, `UiRenderer`) + вынос `CpuBackend`; headless PNG.
-4. День 8–10: golden-тесты; вынос `TextEditState` из прототипа с первыми unit-тестами (selection, word boundaries, undo/coalescing).
-5. День 11–14: минимальный flex-layout (Row/Column/padding/gap) и первый экран без ручных координат; ретро по ADR.
+Full scope and acceptance: `Docs/ROADMAP.md`, "Release plan after 0.2.1".
+
+1. Ubuntu manual QA (GNOME Wayland and X11): file dialogs, drag and drop, clipboard, multi-window, ibus IME, `auto_theme`; record results in `Docs/ROADMAP.md`.
+2. Windows manual QA: dark title bar on a light OS theme, Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, Narrator/NVDA smoke test.
+3. Linux high contrast and reduced motion from the XDG portal (`org.freedesktop.appearance`) and GNOME `enable-animations`.
+4. First-frame marker in `Runtime::stats`; Linux cold start and idle numbers.
+5. CI: `cargo doc` warnings gate and `cargo package` dry run; a release workflow on `v*` tags with notes from `CHANGELOG.md`.
+6. Document macOS as unsupported until hardware is available; cut v0.3.0 through the workflow.
 
 ---
 
