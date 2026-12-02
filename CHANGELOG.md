@@ -4,7 +4,16 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+### Fixed
+- An `App` with a light theme showed a dark window background: the shell cleared every frame to `WindowConfig::clear` (dark by default) whatever the theme. The window now clears to the theme's `palette.desktop` and follows theme switches (`auto_theme`); an explicit `clear` passed to `App::window` still wins. New `ShellApp::clear_color` hook, with a default.
+- Screen readers read `Label` text as an empty name: AccessKit names static text from its value, not its label. The shell now passes label text as the value of `Role::Label` nodes (Windows UIA and Linux AT-SPI).
+
+### Changed
+- `RuntimeStats` has a new public field, `first_frame`; code that builds it with a struct literal needs the field.
+
 ### Added
+- `RuntimeStats::first_frame`: time from `App::new` until the shell presented the first frame (cold start), logged once as `first_frame_ms` under the `profiling` feature. Set through the new `ShellApp::presented` hook, which has a default and is called after every successful present.
+- CI: a rustdoc warnings gate and a `cargo package` dry run of every library crate. A release workflow creates the GitHub Release for a `v*` tag from the matching `CHANGELOG.md` section.
 - Linux: high contrast and reduced motion are read from the OS. `hey-shell` asks the XDG desktop portal (`org.freedesktop.appearance` `contrast` and `reduced-motion`) and falls back to GNOME settings (`org.gnome.desktop.a11y.interface high-contrast`, `org.gnome.desktop.interface enable-animations`). The queries run through `gdbus` and `gsettings`, so no D-Bus dependency is added; `HEY_HIGH_CONTRAST` / `HEY_REDUCE_MOTION` still force the flags on.
 
 ## [0.2.1] - 2026-12-02

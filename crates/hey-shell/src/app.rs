@@ -238,6 +238,10 @@ pub struct App<M, Msg: Send + 'static> {
     time_travel: Option<TtHooks<M, Msg>>,
     every: Vec<(Duration, Rc<dyn Fn() -> Msg>)>,
     codec: Option<MsgCodec<Msg>>,
+    /// When [`App::new`] ran; the origin of [`RuntimeStats::first_frame`].
+    started: Instant,
+    /// `window` was given a non-default `clear`, which then wins over the theme background.
+    clear_explicit: bool,
 }
 
 type TtHooks<M, Msg> = (CloneFn<M>, LabelFn<Msg>);
@@ -275,6 +279,8 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             time_travel: None,
             every: Vec::new(),
             codec: None,
+            started: Instant::now(),
+            clear_explicit: false,
         }
     }
 
@@ -389,7 +395,11 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
     }
 
     /// Sets the main window settings.
+    ///
+    /// The window is cleared to the theme's `palette.desktop`, so it follows theme changes; a `clear`
+    /// other than the [`WindowConfig::default`] one is kept instead.
     pub fn window(mut self, cfg: WindowConfig) -> Self {
+        self.clear_explicit = cfg.clear != WindowConfig::default().clear;
         self.window = cfg;
         self
     }
@@ -463,7 +473,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             rx,
             in_flight: Arc::new(AtomicUsize::new(0)),
             size: Size::new(0.0, 0.0),
-            clear: self.window.clear,
+            clear: self.clear_explicit.then_some(self.window.clear),
             auto_theme: self.auto_theme,
             watch,
             last_tick: std::time::Instant::now(),
@@ -475,6 +485,8 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             last_stats: RuntimeStats::default(),
             clock: Duration::ZERO,
             codec: self.codec,
+            started: self.started,
+            first_frame: None,
             captured: None,
             replaying: false,
         };
@@ -488,7 +500,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         let cfg = WindowConfig {
             title: self.window.title.clone(),
             size: self.window.size,
-            clear: self.window.clear,
+            clear: if self.clear_explicit { self.window.clear } else { self.theme.palette.desktop },
             vsync: self.window.vsync,
             min_size: self.window.min_size,
         };
@@ -558,6 +570,9 @@ pub struct RuntimeStats {
     pub tick: Duration,
     /// Layout, paint and display-list counts of the frame.
     pub frame: FrameStats,
+    /// Time from [`App::new`] until the shell presented the first frame (cold start).
+    /// `None` until then, and in headless runs that never present a frame.
+    pub first_frame: Option<Duration>,
 }
 
 /// App runtime: implements `ShellApp`.
@@ -581,8 +596,8 @@ pub struct Runtime<M, Msg: Send + 'static> {
     rx: mpsc::Receiver<Msg>,
     in_flight: Arc<AtomicUsize>,
     size: Size,
-    #[allow(dead_code)]
-    clear: hey_core::Color,
+    /// Background set through `App::window`; `None` follows the theme (`palette.desktop`).
+    clear: Option<hey_core::Color>,
     auto_theme: bool,
     watch: Option<ThemeWatch>,
     last_tick: std::time::Instant,
@@ -598,6 +613,10 @@ pub struct Runtime<M, Msg: Send + 'static> {
     /// Offset added to the wall clock for timers; moved forward by [`Runtime::advance_clock`].
     clock: Duration,
     codec: Option<MsgCodec<Msg>>,
+    /// When the `App` was created; see [`RuntimeStats::first_frame`].
+    started: Instant,
+    /// Set once by the first `presented` call.
+    first_frame: Option<Duration>,
     /// Encoded external messages since the last `take_recorded_msgs`, while recording.
     captured: Option<Vec<String>>,
     /// Drop external messages: a replay supplies them from the recording.
@@ -822,7 +841,7 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
     /// Diagnostics of the last [`frame`](Self::frame): the MVU work since the frame before it and
     /// the frame's own layout/paint timings and command counts. All zero before the first frame.
     pub fn stats(&self) -> RuntimeStats {
-        self.last_stats
+        RuntimeStats { first_frame: self.first_frame, ..self.last_stats }
     }
 
     /// Collect the results of background tasks.
@@ -942,6 +961,14 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
         }
     }
 
+    fn presented(&mut self) {
+        if self.first_frame.is_none() {
+            let t = self.started.elapsed();
+            self.first_frame = Some(t);
+            tracing::info!(first_frame_ms = t.as_secs_f64() * 1000.0, "first frame presented");
+        }
+    }
+
     fn draw(&mut self, viewport: Viewport, list: &mut DisplayList) {
         self.ui.set_scale(viewport.scale);
         let was = self.ui.animating();
@@ -992,6 +1019,10 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
 
     fn time_travel_key(&mut self, to: Seek) -> bool {
         self.time_travel_seek(to)
+    }
+
+    fn clear_color(&self) -> Option<hey_core::Color> {
+        Some(self.clear.unwrap_or(self.ui.env.theme.palette.desktop))
     }
 
     fn titlebar_dark(&self) -> Option<bool> {

@@ -58,6 +58,10 @@ pub fn to_update(tree: &A11yTree, title: &str) -> TreeUpdate {
             }
             if let Some(v) = &n.a11y.value {
                 node.set_value(v.as_str());
+            } else if n.a11y.role == Role::Label && !is_root {
+                // AccessKit names static text from its value, not its label (UIA and AT-SPI alike),
+                // so a label without a value would reach screen readers with an empty name.
+                node.set_value(n.a11y.label.as_str());
             }
             if let Some(t) = n.a11y.toggled {
                 node.set_toggled(t.into());
@@ -142,5 +146,18 @@ mod tests {
         assert!(b.supports_action(Action::Click) && b.supports_action(Action::Focus));
         let req = accesskit::ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(2), data: None };
         assert_eq!(action(&req), Some(A11yAction::Activate(2)));
+    }
+
+    #[test]
+    fn static_text_is_named_through_its_value() {
+        let node =
+            |id, a11y| A11yNode { id, rect: HRect::new(0.0, 0.0, 10.0, 10.0), a11y, disabled: false, focusable: false, children: vec![] };
+        let mut root = node(1, A11y::new(Role::Generic, ""));
+        root.children = vec![2];
+        let tree = A11yTree { root: 1, nodes: vec![root, node(2, A11y::new(Role::Label, "Value: 3"))], focus: None };
+        let u = to_update(&tree, "App");
+        let (_, label) = &u.nodes[1];
+        assert_eq!(label.role(), AkRole::Label);
+        assert_eq!(label.value(), Some("Value: 3"));
     }
 }

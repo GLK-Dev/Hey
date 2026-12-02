@@ -129,6 +129,15 @@ pub trait ShellApp {
         None
     }
 
+    /// Background the next frame is cleared to; `None` keeps [`WindowConfig::clear`].
+    /// Read before every frame, so it can follow theme changes.
+    fn clear_color(&self) -> Option<Color> {
+        None
+    }
+
+    /// A frame of the focused window reached the screen (after `draw` and the backend present).
+    fn presented(&mut self) {}
+
     /// The system appearance (dark/light, high contrast, reduced motion) is known or has changed.
     /// Called once after the window is created and on every system theme switch; `true` requests a redraw.
     fn appearance_changed(&mut self, _a: hey_style::Appearance) -> bool {
@@ -215,7 +224,8 @@ pub struct WindowConfig {
     pub title: String,
     /// Logical size at creation.
     pub size: (f64, f64),
-    /// Background colour the frame is cleared to.
+    /// Background colour the frame is cleared to, unless [`ShellApp::clear_color`] returns one
+    /// (an `App` returns its theme's `palette.desktop`).
     pub clear: hey_core::Color,
     /// Wait for vertical sync on the GPU backend (`HEY_VSYNC=0|1` overrides).
     pub vsync: bool,
@@ -741,14 +751,17 @@ impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
                     }
                     g.images = images;
                 }
+                let clear = self.app.clear_color();
                 let _render = tracing::info_span!("render").entered();
                 match g.backend.as_mut().expect("backend") {
                     #[cfg(feature = "gpu")]
                     Backend::Gpu(r) => {
+                        r.clear_color = clear.unwrap_or(r.clear_color);
                         r.resize(sz.width, sz.height);
                         r.render(list, vp);
                     }
                     Backend::Cpu { surface, renderer } => {
+                        renderer.clear_color = clear.unwrap_or(renderer.clear_color);
                         if (renderer.fb.width, renderer.fb.height) != (sz.width, sz.height) {
                             renderer.resize(sz.width, sz.height);
                         }
@@ -763,9 +776,11 @@ impl<A: ShellApp> ApplicationHandler<a11y::UserEvent> for Shell<A> {
                         }
                         if let Err(e) = buf.present() {
                             eprintln!("hey: present failed: {e}");
+                            return;
                         }
                     }
                 }
+                self.app.presented();
                 return;
             }
             _ => {}

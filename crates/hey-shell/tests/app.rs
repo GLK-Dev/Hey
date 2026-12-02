@@ -489,3 +489,38 @@ fn runtime_stats_cover_the_work_since_the_last_frame() {
     let s = rt.stats();
     assert_eq!((s.messages, s.update, s.view), (0, Duration::ZERO, Duration::ZERO));
 }
+
+#[test]
+fn window_background_follows_the_theme_unless_set() {
+    let light = App::new(Model::default()).update(update).view(view).theme(hey_style::Theme::light()).build().unwrap();
+    assert_eq!(light.clear_color(), Some(hey_style::Theme::light().palette.desktop));
+
+    let mut rt = App::new(Model::default()).update(update).view(view).auto_theme(true).build().unwrap();
+    let appearance = |dark| hey_style::Appearance { dark, high_contrast: false, reduce_motion: false, text_scale: 100 };
+    rt.appearance_changed(appearance(false));
+    let light_bg = rt.clear_color();
+    rt.appearance_changed(appearance(true));
+    assert_ne!(rt.clear_color(), light_bg, "an OS theme switch changes the background");
+
+    let red = hey_core::Color::hex(0xFF0000);
+    let cfg = hey_shell::WindowConfig { clear: red, ..Default::default() };
+    let fixed = App::new(Model::default()).update(update).view(view).theme(hey_style::Theme::light()).window(cfg).build().unwrap();
+    assert_eq!(fixed.clear_color(), Some(red), "an explicit clear wins");
+}
+
+#[test]
+fn first_frame_is_marked_once_when_presented() {
+    let mut rt = App::new(Model::default()).update(update).view(view).build().unwrap();
+    rt.frame(Size::new(200.0, 100.0));
+    assert_eq!(rt.stats().first_frame, None, "a frame that was not presented is not marked");
+
+    std::thread::sleep(Duration::from_millis(2));
+    rt.presented();
+    let first = rt.stats().first_frame.expect("marked by the first present");
+    assert!(first >= Duration::from_millis(2), "{first:?}");
+
+    // Later frames and presents keep the cold-start value.
+    rt.frame(Size::new(200.0, 100.0));
+    rt.presented();
+    assert_eq!(rt.stats().first_frame, Some(first));
+}

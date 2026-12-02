@@ -11,8 +11,11 @@ Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). S
 | Idle CPU | ~0% | 0.5-2.5% in `Process.TotalProcessorTime` samples; no redraws, so this is OS-side message and accessibility overhead |
 | GPU frame, 2000 rects incl. readback (dev machine, `cargo bench -p hey-render-gpu`) | n/a | 4.1 ms at 1080p, 14.6 ms at 4K |
 | Cold start to visible window | < 300 ms | 137-146 ms warm; 363 ms on the first run after a build (cold disk cache) |
+| Cold start to first presented frame (`RuntimeStats::first_frame`) | < 300 ms | CPU backend 34-36 ms; GPU backend 495-518 ms (wgpu adapter, device and pipeline setup), over the goal |
 
-Open measurement gaps: Linux and macOS numbers and a first-frame marker (the window-handle probe above is approximate).
+Linux (WSL2 Ubuntu with WSLg, Ryzen 9 5950X, release, `examples/counter`): first presented frame 48-54 ms on the CPU backend and 168-170 ms on the GPU backend (Mesa software path in WSLg, not representative of real GPUs); idle: 2-3 frames in 16 s (the first frame and the initial configure), then none.
+
+Open measurement gaps: macOS numbers, Linux on real hardware, and the GPU cold start on Windows, which misses the 300 ms goal. Measure with the `hey-shell/profiling` feature: the shell logs `first_frame_ms` once.
 
 ## Current status (0.2.1, 2026-12-02)
 
@@ -102,10 +105,12 @@ Goal: Linux is a supported platform checked by hand, and a release is one tag pu
 
 - [ ] Ubuntu manual QA (GNOME, Wayland and X11): `rfd` file dialogs, drag and drop of files, clipboard, multi-window, IME with ibus, `auto_theme` with a real OS switch.
 - [ ] Windows manual QA: dark title bar on a light OS theme, Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, a Narrator/NVDA smoke test.
+  - 2026-12-02, scripted (PowerShell + UI Automation, no human at the keyboard): the title bar follows the app theme (a light theme on a dark OS gives a light caption, and the reverse); minimize and restore keep the app alive and repaint it; `HEY_VSYNC=0` renders on the GPU and CPU backends; the UIA tree exposes the button, the text field and the labels, and UIA Invoke on a button runs its message. Found and fixed: light themes had a dark window background, and labels had empty UIA names.
+  - Still open: Ctrl+Shift+F12, typing and IME (synthetic keys need the window in front, which a script cannot guarantee), Narrator/NVDA speech, a real OS light/dark switch.
 - [ ] Linux native queries: high contrast and reduced motion from the XDG desktop portal (`org.freedesktop.appearance`: `color-scheme`, `contrast`) and GNOME `enable-animations`; the `HEY_*` env flags stay as overrides.
-- [ ] A first-frame marker in `Runtime::stats`; cold start and idle numbers for Linux in the targets table.
-- [ ] CI: a `cargo doc --workspace --no-deps` gate with `RUSTDOCFLAGS=-D warnings`, and a `cargo package` dry run (`hey-core` in full, the other crates with `--list` until their dependencies are published).
-- [ ] A release workflow on `v*` tags that creates the GitHub Release with notes taken from `CHANGELOG.md`.
+- [x] A first-frame marker in `Runtime::stats` (`RuntimeStats::first_frame`, set by `ShellApp::presented`); cold start and idle numbers for Linux in the targets table (WSLg; real hardware still open).
+- [x] CI: a `cargo doc --workspace --no-deps` gate with `RUSTDOCFLAGS=-D warnings`, and a `cargo package` dry run. Cargo resolves unpublished path dependencies from the workspace, so every library crate is packaged and built in full.
+- [x] A release workflow on `v*` tags that creates the GitHub Release with notes taken from `CHANGELOG.md` (`.github/workflows/release.yml`; the tag must match the workspace version).
 - [ ] macOS documented as unsupported until hardware is available (README, site, wiki).
 
 Acceptance: every platform item above is checked or documented as unsupported, and v0.3.0 is published by the release workflow.
