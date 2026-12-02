@@ -4,6 +4,11 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
+### Fixed
+- Builds cleanly with `clippy -D warnings` on Rust 1.100: `List` paint iterates its visible rows instead of indexing them (`needless_range_loop`). No behaviour change.
+
 ## [0.2.0] - 2026-12-02
 
 ### Fixed

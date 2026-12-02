@@ -10,7 +10,7 @@ repository.workspace = true
 description = "Flexbox layout engine for the Hey UI framework"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.2.0" }
+hey-core = { path = "../hey-core", version = "0.2.1" }
 
 [dev-dependencies]
 taffy = { workspace = true }

@@ -1,6 +1,6 @@
 # What's new in 0.2.0
 
-Everything below shipped in 0.2.0 (2026-12-02), the first release after 0.1.0. The full list, with API names and breaking changes, is in [`CHANGELOG.md`](https://github.com/GLK-Dev/Hey/blob/main/CHANGELOG.md) under *0.2.0*.
+Everything below shipped in 0.2.0 (2026-12-02), the first release after 0.1.0; 0.2.1 (same day) only fixes a lint on newer Rust. The full list, with API names and breaking changes, is in [`CHANGELOG.md`](https://github.com/GLK-Dev/Hey/blob/main/CHANGELOG.md) under *0.2.0*.
 
 ## Text
 

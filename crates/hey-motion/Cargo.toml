@@ -10,4 +10,4 @@ repository.workspace = true
 description = "Physics-based motion for Hey: springs, inertia and rubber banding"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.2.0" }
+hey-core = { path = "../hey-core", version = "0.2.1" }
