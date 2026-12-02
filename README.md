@@ -7,7 +7,7 @@
   <a href="https://glk-dev.github.io/Hey/"><img src="https://img.shields.io/badge/site-glk--dev.github.io%2FHey-F5A623" alt="Website"></a>
   <a href="https://glk-dev.github.io/Hey/wiki/"><img src="https://img.shields.io/badge/docs-wiki-00E5FF" alt="Wiki"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-GUIL--1.0-blue" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.2.1-F5A623" alt="Version 0.2.1">
+  <img src="https://img.shields.io/badge/version-0.3.0-F5A623" alt="Version 0.3.0">
   <img src="https://img.shields.io/badge/rust-stable-orange" alt="Rust stable">
 </p>
 
@@ -17,7 +17,7 @@
 
 [Website](https://glk-dev.github.io/Hey/) · [Wiki](https://glk-dev.github.io/Hey/wiki/) · [Getting started](Docs/GETTING_STARTED.md) · [Cookbook](Docs/COOKBOOK.md) · [What's new](Docs/WHATS_NEW.md) · [Roadmap](Docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
 
-> **Status:** 0.2.1, pre-1.0. The API may change between minor versions (see the [API policy](Docs/API_POLICY.md)). The crates are not published to crates.io yet; use a path or git dependency.
+> **Status:** 0.3.0, pre-1.0. The API may change between minor versions (see the [API policy](Docs/API_POLICY.md)). The crates are not published to crates.io yet; use a path or git dependency.
 
 <p align="center">
   <img src="site/assets/screenshot-dark.png" alt="Gallery, dark theme" width="32%">
@@ -152,11 +152,11 @@ On Linux (WSLg) the first frame takes about 50 ms on the CPU backend, and an idl
 
 ## Platforms
 
-Windows is the primary target and the only platform with manual QA so far. Linux runs in CI (build and the full test suite, headless replay included); manual QA of its native integration (file dialogs, drag and drop, clipboard, IME) is planned for 0.3.0. macOS is untested: it is not in CI and gets no manual QA until hardware is available.
+Windows is the primary target and the only platform with manual QA so far. Linux runs in CI (build and the full test suite, headless replay included); manual QA of its native integration (file dialogs, drag and drop, clipboard, IME) is still open. macOS is untested: it is not in CI and gets no manual QA until hardware is available.
 
 ## What's next
 
-0.3.0 makes Linux a supported platform and automates releases; 0.4.0 adds the widgets desktop tools need (`Table`, `TreeView`, menu bar, command palette, `Splitter`); 0.5.0 targets large data and performance; later releases cover accessibility, motion and text polish, and an API freeze before 1.0. See the [release plan](Docs/ROADMAP.md#release-plan-after-021).
+0.3.0 reads Linux high contrast and reduced motion from the OS and automates releases (Linux manual QA is still open); 0.4.0 adds the widgets desktop tools need (`Table`, `TreeView`, menu bar, command palette, `Splitter`); 0.5.0 targets large data and performance; later releases cover accessibility, motion and text polish, and an API freeze before 1.0. See the [release plan](Docs/ROADMAP.md#release-plan-after-021).
 
 ## Contributing
 

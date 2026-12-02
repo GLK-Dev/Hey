@@ -10,6 +10,6 @@ repository.workspace = true
 description = "SVG icon rasterisation and icon set for the Hey UI framework"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.2.1" }
-hey-draw = { path = "../hey-draw", version = "0.2.1" }
+hey-core = { path = "../hey-core", version = "0.3.0" }
+hey-draw = { path = "../hey-draw", version = "0.3.0" }
 resvg = { workspace = true }

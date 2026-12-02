@@ -1,6 +1,6 @@
 # Roadmap
 
-Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0 and 0.2.1 (2026-12-02). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
+Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0, 0.2.1 and 0.3.0 (2026-12-02). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
 
 ## Measured targets (Windows, release, `examples/counter`)
 
@@ -17,9 +17,9 @@ Linux (WSL2 Ubuntu with WSLg, Ryzen 9 5950X, release, `examples/counter`): first
 
 Open measurement gaps: macOS numbers, Linux on real hardware, and the GPU cold start on Windows, which misses the 300 ms goal. Measure with the `hey-shell/profiling` feature: the shell logs `first_frame_ms` once.
 
-## Current status (0.2.1, 2026-12-02)
+## Current status (0.3.0, 2026-12-02)
 
-0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. Open items from the sections below are carried into the release plan.
+0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. 0.3.0 added Linux high contrast and reduced motion queries, the first-frame marker, CI doc and package gates and the release workflow; its manual QA items are still open (see below). Open items from the sections below are carried into the release plan.
 
 ## 0.1.0 release gate (open items moved to 0.3.0 and 0.8.0)
 
@@ -107,13 +107,15 @@ Goal: Linux is a supported platform checked by hand, and a release is one tag pu
 - [ ] Windows manual QA: dark title bar on a light OS theme, Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, a Narrator/NVDA smoke test.
   - 2026-12-02, scripted (PowerShell + UI Automation, no human at the keyboard): the title bar follows the app theme (a light theme on a dark OS gives a light caption, and the reverse); minimize and restore keep the app alive and repaint it; `HEY_VSYNC=0` renders on the GPU and CPU backends; the UIA tree exposes the button, the text field and the labels, and UIA Invoke on a button runs its message. Found and fixed: light themes had a dark window background, and labels had empty UIA names.
   - Still open: Ctrl+Shift+F12, typing and IME (synthetic keys need the window in front, which a script cannot guarantee), Narrator/NVDA speech, a real OS light/dark switch.
-- [ ] Linux native queries: high contrast and reduced motion from the XDG desktop portal (`org.freedesktop.appearance`: `color-scheme`, `contrast`) and GNOME `enable-animations`; the `HEY_*` env flags stay as overrides.
+- [x] Linux native queries: high contrast and reduced motion from the XDG desktop portal (`org.freedesktop.appearance`: `contrast`, `reduced-motion`) with GNOME settings as the fallback (`high-contrast`, `enable-animations`); the `HEY_*` env flags stay as overrides.
 - [x] A first-frame marker in `Runtime::stats` (`RuntimeStats::first_frame`, set by `ShellApp::presented`); cold start and idle numbers for Linux in the targets table (WSLg; real hardware still open).
 - [x] CI: a `cargo doc --workspace --no-deps` gate with `RUSTDOCFLAGS=-D warnings`, and a `cargo package` dry run. Cargo resolves unpublished path dependencies from the workspace, so every library crate is packaged and built in full.
 - [x] A release workflow on `v*` tags that creates the GitHub Release with notes taken from `CHANGELOG.md` (`.github/workflows/release.yml`; the tag must match the workspace version).
 - [ ] macOS documented as unsupported until hardware is available (README, site, wiki).
 
 Acceptance: every platform item above is checked or documented as unsupported, and v0.3.0 is published by the release workflow.
+
+v0.3.0 was tagged on 2026-12-02 with the unchecked items above still open; they carry over to the next release.
 
 ### 0.3.1: widgets for real applications
 

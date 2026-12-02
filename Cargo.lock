@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "counter"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "hey-layout",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "gallery"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "hey-layout",
@@ -1628,7 +1628,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "hey-agent"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "hey-draw",
@@ -1643,21 +1643,21 @@ dependencies = [
 
 [[package]]
 name = "hey-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "hey-draw"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
 ]
 
 [[package]]
 name = "hey-i18n"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "fluent-bundle",
  "unic-langid",
@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "hey-icons"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "hey-draw",
@@ -1674,7 +1674,7 @@ dependencies = [
 
 [[package]]
 name = "hey-layout"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "hey-core",
@@ -1683,7 +1683,7 @@ dependencies = [
 
 [[package]]
 name = "hey-materials"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "hey-draw",
@@ -1694,14 +1694,14 @@ dependencies = [
 
 [[package]]
 name = "hey-motion"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
 ]
 
 [[package]]
 name = "hey-render-cpu"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "hey-draw",
@@ -1711,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "hey-render-gpu"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "criterion",
@@ -1725,7 +1725,7 @@ dependencies = [
 
 [[package]]
 name = "hey-shell"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -1748,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "hey-style"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "serde_json",
@@ -1756,7 +1756,7 @@ dependencies = [
 
 [[package]]
 name = "hey-test"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "hey-draw",
@@ -1771,7 +1771,7 @@ dependencies = [
 
 [[package]]
 name = "hey-text"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cosmic-text",
  "fontdue",
@@ -1787,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "hey-widgets"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "hey-core",
@@ -2863,7 +2863,7 @@ dependencies = [
 
 [[package]]
 name = "prototype_monolith"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "fontdue",
@@ -3735,7 +3735,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "todo"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hey-core",
  "hey-layout",

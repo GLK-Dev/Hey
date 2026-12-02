@@ -4,6 +4,8 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 ### Fixed
 - An `App` with a light theme showed a dark window background: the shell cleared every frame to `WindowConfig::clear` (dark by default) whatever the theme. The window now clears to the theme's `palette.desktop` and follows theme switches (`auto_theme`); an explicit `clear` passed to `App::window` still wins. New `ShellApp::clear_color` hook, with a default.
 - Screen readers read `Label` text as an empty name: AccessKit names static text from its value, not its label. The shell now passes label text as the value of `Role::Label` nodes (Windows UIA and Linux AT-SPI).
