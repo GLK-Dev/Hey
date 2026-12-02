@@ -88,6 +88,12 @@ mod imp {
 mod imp {
     pub(super) fn set_dark_titlebar(_window: &winit::window::Window, _dark: bool) {}
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn flags() -> Option<(bool, bool)> {
+        super::linux::flags()
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub(super) fn flags() -> Option<(bool, bool)> {
         None
     }
@@ -108,11 +114,108 @@ mod imp {
     }
 }
 
+/// Linux desktop settings: the XDG desktop portal first, GNOME `gsettings` as a fallback.
+///
+/// Both are queried through their command-line tools (`gdbus`, `gsettings`) so the shell needs no
+/// D-Bus dependency. A missing tool or session bus counts as "no answer".
+#[cfg(any(test, target_os = "linux"))]
+mod linux {
+    /// `(high_contrast, reduce_motion)`, or `None` when no source answers either question.
+    #[cfg(target_os = "linux")]
+    pub(super) fn flags() -> Option<(bool, bool)> {
+        let hc = portal_u32("contrast").map(|v| v == 1).or_else(|| gsetting_bool("org.gnome.desktop.a11y.interface", "high-contrast"));
+        let rm = portal_u32("reduced-motion")
+            .map(|v| v == 1)
+            .or_else(|| gsetting_bool("org.gnome.desktop.interface", "enable-animations").map(|on| !on));
+        if hc.is_none() && rm.is_none() {
+            return None;
+        }
+        Some((hc.unwrap_or(false), rm.unwrap_or(false)))
+    }
+
+    /// Reads `org.freedesktop.appearance.<key>` from the portal (`ReadOne`, then the older `Read`).
+    #[cfg(target_os = "linux")]
+    fn portal_u32(key: &str) -> Option<u32> {
+        ["ReadOne", "Read"].iter().find_map(|method| {
+            let out = std::process::Command::new("gdbus")
+                .args([
+                    "call",
+                    "--session",
+                    "--timeout",
+                    "1",
+                    "--dest",
+                    "org.freedesktop.portal.Desktop",
+                    "--object-path",
+                    "/org/freedesktop/portal/desktop",
+                    "--method",
+                    &format!("org.freedesktop.portal.Settings.{method}"),
+                    "org.freedesktop.appearance",
+                    key,
+                ])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            parse_portal_u32(&String::from_utf8_lossy(&out.stdout))
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn gsetting_bool(schema: &str, key: &str) -> Option<bool> {
+        let out = std::process::Command::new("gsettings").args(["get", schema, key]).stderr(std::process::Stdio::null()).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        parse_gsettings_bool(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    /// Parses `gdbus` output such as `(<uint32 1>,)` (`ReadOne`) or `(<<uint32 1>>,)` (`Read`).
+    pub(super) fn parse_portal_u32(s: &str) -> Option<u32> {
+        let rest = &s[s.find("uint32 ")? + "uint32 ".len()..];
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    }
+
+    /// Parses `gsettings get` output for a boolean key.
+    pub(super) fn parse_gsettings_bool(s: &str) -> Option<bool> {
+        match s.trim() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn native_query_matches_platform() {
         let flags = super::native_flags();
-        assert_eq!(flags.is_some(), cfg!(windows));
+        if cfg!(windows) {
+            assert!(flags.is_some());
+        } else if !cfg!(target_os = "linux") {
+            // Linux answers only when a portal or GNOME settings are reachable, so it is not asserted.
+            assert!(flags.is_none());
+        }
+    }
+
+    #[test]
+    fn portal_output_parses() {
+        use super::linux::parse_portal_u32;
+        assert_eq!(parse_portal_u32("(<uint32 1>,)\n"), Some(1));
+        assert_eq!(parse_portal_u32("(<<uint32 0>>,)\n"), Some(0));
+        assert_eq!(parse_portal_u32("(<uint32 12>,)"), Some(12));
+        assert_eq!(parse_portal_u32("(<'default'>,)"), None);
+        assert_eq!(parse_portal_u32(""), None);
+    }
+
+    #[test]
+    fn gsettings_output_parses() {
+        use super::linux::parse_gsettings_bool;
+        assert_eq!(parse_gsettings_bool("true\n"), Some(true));
+        assert_eq!(parse_gsettings_bool("false"), Some(false));
+        assert_eq!(parse_gsettings_bool("No such key"), None);
     }
 }

@@ -55,7 +55,7 @@ Goal: native feel on every OS. Needs hardware or CI runners per OS.
 - [ ] Manual QA: dark title bar on a light OS theme (set a dark app theme, check the caption).
 - [ ] macOS: native menu bar.
 - [~] Linux: `rfd` (gtk3) backend compiles; clipboard verified on Wayland and X11 (WSLg) with `arboard` `wayland-data-control`. Not verified by hand: native file dialogs and drag and drop (winit delivers `DroppedFile` on both).
-- [x] Native queries for high contrast and reduced motion: done on Windows (`SystemParametersInfoW`); macOS and Linux still use the `HEY_HIGH_CONTRAST` / `HEY_REDUCE_MOTION` env flags.
+- [x] Native queries for high contrast and reduced motion: done on Windows (`SystemParametersInfoW`) and Linux (XDG desktop portal `org.freedesktop.appearance` `contrast` / `reduced-motion`, falling back to GNOME `high-contrast` / `enable-animations`); macOS still uses the `HEY_HIGH_CONTRAST` / `HEY_REDUCE_MOTION` env flags.
 - [~] Multi-window: `hey-shell` routes events per window (`WindowKey`, `take_new_windows`, `window_closed`; example `multi_window`), and the MVU `App` runtime uses it (`window_view`, `Command::open_window`). Covered by a headless test; not checked by hand on a real desktop.
 
 ## Text (shipped in 0.2.0)
@@ -102,7 +102,7 @@ Goal: Linux is a supported platform checked by hand, and a release is one tag pu
 
 - [ ] Ubuntu manual QA (GNOME, Wayland and X11): `rfd` file dialogs, drag and drop of files, clipboard, multi-window, IME with ibus, `auto_theme` with a real OS switch.
 - [ ] Windows manual QA: dark title bar on a light OS theme, Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, a Narrator/NVDA smoke test.
-- [ ] Linux native queries: high contrast and reduced motion from the XDG desktop portal (`org.freedesktop.appearance`: `color-scheme`, `contrast`) and GNOME `enable-animations`; the `HEY_*` env flags stay as overrides.
+- [x] Linux native queries: high contrast and reduced motion from the XDG desktop portal (`org.freedesktop.appearance`: `contrast`, `reduced-motion`) with GNOME `gsettings` as a fallback; the `HEY_*` env flags stay as overrides. Re-read on window focus and theme change; not checked by hand against a real OS switch yet.
 - [ ] A first-frame marker in `Runtime::stats`; cold start and idle numbers for Linux in the targets table.
 - [ ] CI: a `cargo doc --workspace --no-deps` gate with `RUSTDOCFLAGS=-D warnings`, and a `cargo package` dry run (`hey-core` in full, the other crates with `--list` until their dependencies are published).
 - [ ] A release workflow on `v*` tags that creates the GitHub Release with notes taken from `CHANGELOG.md`.

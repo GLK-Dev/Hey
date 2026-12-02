@@ -190,7 +190,7 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 - [x] a11y через `accesskit` (роли/имена/состояния узлов, навигация экранным диктором).
 - [x] Локализация (`fluent`), форматирование чисел/дат — крейт `hey-i18n`.
 - [x] RTL/bidi в `hey-text` (reordering UAX #9, `Align::Start/End`, каретка и hit-test; без зеркалирования глифов и арабского shaping — ждёт cosmic-text; однострочный `TextInput` пока LTR).
-- [x] Системные темы (dark/light auto), High-contrast, `prefers-reduced-motion`. Done: `Appearance`, `Theme::for_appearance`/`high_contrast_*`/`reduced_motion`, `Ui::set_theme`, `App::auto_theme`, winit `ThemeChanged`. High contrast and reduced motion come from `HEY_HIGH_CONTRAST`/`HEY_REDUCE_MOTION` env vars; native OS queries are not wired up yet. Widgets do not animate yet, so reduced motion only zeroes theme durations.
+- [x] Системные темы (dark/light auto), High-contrast, `prefers-reduced-motion`. Done: `Appearance`, `Theme::for_appearance`/`high_contrast_*`/`reduced_motion`, `Ui::set_theme`, `App::auto_theme`, winit `ThemeChanged`. High contrast and reduced motion come from `HEY_HIGH_CONTRAST`/`HEY_REDUCE_MOTION` env vars; native OS queries were added later for Windows (`SystemParametersInfoW`) and Linux (XDG portal, GNOME settings fallback). Widgets do not animate yet, so reduced motion only zeroes theme durations.
 - [~] Платформенные нюансы: Cmd вместо Ctrl сделан (см. ниже). Deferred, not implemented: Windows DPI awareness manifest and DWM/custom titlebar, macOS native menu, Wayland/X11 clipboard and DnD (need per-OS testing).
 - [x] Стандартные шорткаты по платформе: `Modifiers::command()` (Cmd on macOS, else Ctrl) and `word()` (Option on macOS, else Ctrl) used by `TextInput`/`TextArea`; Shift+Z = redo.
 
@@ -396,13 +396,13 @@ Release plan after 0.2.1 (0.3.0 to 1.0, with goals and acceptance criteria): `Do
 | **M10** (Ф14) | AI-Native (`hey-agent` + MCP) | внешний AI-агент проходит сквозной сценарий в приложении через встроенный MCP без скриншотов |
 | **M11** (Ф15) | сетевой `DisplayList` (`hey-remote`) | headless-сервер рендерится в удалённом клиенте на 4K/60+ FPS при трафике дельт в килобайты |
 | **M12** (Ф16) | `InfiniteCanvas`, DevTools, WASM | 50k+ узлов на бесконечном холсте, live-reload шейдеров, веб-демо на WebGPU |
-| **M13** (0.3.0) | Linux QA, native queries, release workflow | Ubuntu QA checklist passes; v0.3.0 published by the tag workflow |
-| **M14** (0.4.0) | `Table`, `TreeView`, menus, command palette | `examples/explorer` built only from library widgets, clean audit |
-| **M15** (0.5.0) | virtualization, tile damage, perf budget in CI | 100k-row table at 16 ms or less on CPU at 1080p; partial updates repaint under 50% of pixels |
-| **M16** (0.6.0) | roving tab index, screen reader QA | NVDA session completes `examples/explorer` |
-| **M17** (0.7.0) | morph, MSDF, RTL and dock polish | every item covered by a test and shown in `gallery` |
-| **M18** (0.8.0) | API freeze candidate, crates.io | `cargo-semver-checks` green, crates published |
-| **M19** (1.0) | stable Public tier | two minor releases without breaking changes |
+| **M13** (Ф17) | Linux QA, native queries, release workflow | Ubuntu QA checklist passes; v0.3.0 published by the tag workflow |
+| **M14** (Ф18) | `Table`, `TreeView`, menus, command palette | `examples/explorer` built only from library widgets, clean audit |
+| **M15** (Ф19) | virtualization, tile damage, perf budget in CI | 100k-row table at 16 ms or less on CPU at 1080p; partial updates repaint under 50% of pixels |
+| **M16** (Ф20) | roving tab index, screen reader QA | NVDA session completes `examples/explorer` |
+| **M17** (Ф21) | morph, MSDF, RTL and dock polish | every item covered by a test and shown in `gallery` |
+**| **M18** (Ф22) | API freeze candidate, crates.io | `cargo-semver-checks` green, crates published |
+**| **LastM** (1.0) | stable Public tier | two minor releases without breaking changes |
 
 ---
 

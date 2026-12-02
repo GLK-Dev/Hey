@@ -4,6 +4,9 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- Linux: high contrast and reduced motion are read from the OS. `hey-shell` asks the XDG desktop portal (`org.freedesktop.appearance` `contrast` and `reduced-motion`) and falls back to GNOME settings (`org.gnome.desktop.a11y.interface high-contrast`, `org.gnome.desktop.interface enable-animations`). The queries run through `gdbus` and `gsettings`, so no D-Bus dependency is added; `HEY_HIGH_CONTRAST` / `HEY_REDUCE_MOTION` still force the flags on.
+
 ## [0.2.1] - 2026-12-02
 
 ### Fixed

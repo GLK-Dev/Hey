@@ -57,7 +57,8 @@ fn text_scale_percent() -> u16 {
 }
 
 /// Dark/light comes from the window system. High contrast and reduced motion come from the OS
-/// where a native query exists (Windows); `HEY_HIGH_CONTRAST=1` / `HEY_REDUCE_MOTION=1` force
+/// where a native query exists (Windows; Linux through the XDG desktop portal or GNOME settings);
+/// `HEY_HIGH_CONTRAST=1` / `HEY_REDUCE_MOTION=1` force
 /// them on everywhere.
 fn system_appearance(window: &Window) -> hey_style::Appearance {
     let (hc, rm) = os::native_flags().unwrap_or((false, false));
