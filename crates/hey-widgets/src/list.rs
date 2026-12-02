@@ -167,9 +167,9 @@ impl<Msg: 'static> Widget<Msg> for List<Msg> {
         let last = (((sc + view_h) / rh).ceil() as usize).min(self.items.len());
         let color = if state.disabled() { p.text_disabled } else { p.text };
         let pad = t.space(10.0);
-        for i in first..last {
+        for (i, item) in self.items.iter().enumerate().take(last).skip(first) {
             let y = clip.y + i as f32 * rh - sc;
-            let l = layout(&env.fonts, &self.items[i], &text_style(env, None, false));
+            let l = layout(&env.fonts, item, &text_style(env, None, false));
             let origin = Point::new(clip.x + pad, y + (rh - l.height) / 2.0);
             for run in l.to_runs(origin, color) {
                 out.push(DrawCmd::Text(run));
