@@ -13,25 +13,46 @@
 
 # Hey
 
-**Hey** is a declarative desktop UI framework for Rust. You describe the interface as a function of your state; Hey handles layout, text, theming, rendering, accessibility and input.
+**Hey** is a declarative desktop UI framework for Rust. You describe the interface as a function of your state; Hey handles layout, text, theming, rendering, animation, accessibility and input, and gives you the tools to test, debug and automate the result.
 
-[Website](https://glk-dev.github.io/Hey/) · [Wiki](https://glk-dev.github.io/Hey/wiki/) · [Getting started](Docs/GETTING_STARTED.md) · [Cookbook](Docs/COOKBOOK.md) · [Roadmap](Docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
+[Website](https://glk-dev.github.io/Hey/) · [Wiki](https://glk-dev.github.io/Hey/wiki/) · [Getting started](Docs/GETTING_STARTED.md) · [Cookbook](Docs/COOKBOOK.md) · [What's new](Docs/WHATS_NEW.md) · [Roadmap](Docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
 
-> **Status:** pre-1.0 (0.x). The API may change between minor versions (see the [API policy](Docs/API_POLICY.md)). The crates are not published to crates.io yet; use a path or git dependency.
+> **Status:** 0.2.1, pre-1.0. The API may change between minor versions (see the [API policy](Docs/API_POLICY.md)). The crates are not published to crates.io yet; use a path or git dependency.
+
+<p align="center">
+  <img src="site/assets/screenshot-dark.png" alt="Gallery, dark theme" width="32%">
+  <img src="site/assets/screenshot-materials.png" alt="Optical materials" width="32%">
+  <img src="site/assets/screenshot-rtl.png" alt="Right-to-left layout" width="32%">
+</p>
 
 ## Features
 
-- **Model-View-Update.** One state, one `update`, one `view`. The UI tree is reconciled by key, so widget state survives re-renders.
-- **Two interchangeable renderers.** A pixel-exact CPU renderer (the reference) and a GPU renderer (`wgpu`, SDF shapes). Hey falls back to the CPU when no adapter is available; force one with `HEY_RENDERER=cpu|gpu`.
-- **Flexbox layout.** Own layout engine: rows, columns, wrapping, gaps, padding, scroll containers with clipping and scrollbars.
-- **Real text.** Shaping with `harfrust` (kerning, ligatures, Arabic joining), bidi and RTL, font fallback, ellipsis, wrapping, IME, undo/redo editing.
-- **Design tokens and themes.** Light/dark, high contrast and reduced motion follow the OS. Themes can be loaded from files and hot-reloaded.
+### Core
+
+- **Model-View-Update.** One state, one `update`, one `view`. The UI tree is reconciled by key, so widget state survives re-renders. Commands run background work (`Command::perform`, `Command::stream`, `Command::after`), `App::every` adds timers, and `MsgSender` delivers messages from any thread.
+- **Multiple windows.** Each window has its own `view` over the shared model (`App::window_view`, `Command::open_window` / `close_window`, `App::on_window_closed`). `Dock` and `dock_view` split a window into resizable, tabbed panels.
+- **Two interchangeable renderers.** A pixel-exact CPU renderer (the reference) and a GPU renderer (`wgpu`, SDF shapes, SDF text at 48 px and above, an optional `Rgba16Float` HDR target with `HEY_HDR=1`). Hey falls back to the CPU when no adapter is available; force one with `HEY_RENDERER=cpu|gpu`. A CPU-only build (`default-features = false`) is 2.0 MB instead of 5.2 MB.
+- **Flexbox layout.** Own layout engine: rows, columns, wrapping, gaps, padding, scroll containers with clipping and scrollbars, and right-to-left layout (`Ui::set_direction`, `Style::direction`) that mirrors rows, alignment and widgets.
+- **Real text.** Shaping with `harfrust` (kerning, ligatures, Arabic joining), bidi, ellipsis, wrapping, IME and undo/redo editing. Colour emoji (COLR v0/v1, CBDT, sbix), variable-font instances, and OS fallback fonts for emoji, symbols and CJK that load lazily on first use.
+- **HiDPI.** Layout in logical pixels, painting in physical pixels.
+
+### Look and motion
+
+- **Design tokens and themes.** Light, dark and high-contrast themes follow the OS, can be loaded from files and hot-reloaded. Colours in Oklch, contrast checked with WCAG and APCA.
+- **Theme-defined effects.** Each theme chooses how hover, focus, selection, busy states and notifications look and move (`Theme::highlight`), so the same widgets slide, step or blink depending on the theme. Reduced motion is honoured everywhere.
+- **Motion.** Springs and decay (`hey-motion`), smooth scrolling, layout morphing between views (`View::morph`), selection animation in `List` and `Tabs`, indeterminate progress.
+- **Optical materials.** `DrawCmd::Material` and `hey-materials` presets: Liquid Glass, Chamfered Crystal, Brushed Metal, Neon Edge, and a `GlassPanel` widget.
+
+### Tooling
+
+- **Developer tools built in.** Time-travel debugging (`App::time_travel()`, Ctrl+Shift+Left/Right), an inspector overlay (Ctrl+Shift+F10), session recording (Ctrl+Shift+F11) with bit-exact headless replay, frame statistics, and headless screenshots with `Ui::render_png`.
+- **Testable.** `hey-test` simulates clicks, typing and keys and compares golden screenshots byte for byte; `TestApp` drives a whole MVU app headlessly, background tasks and timers included, without sleeping.
+- **Quality gates.** Accessibility lints (`Harness::audit`: names, target sizes, keyboard reachability, focus order), layout lints (`audit_layout`: clipping, overlaps), checks rerun at 100/150/200 % text scale and in both directions, design-token validation with CSS and Figma export, and pseudo-localization (`HEY_PSEUDO_LOCALE=1`).
 - **Accessibility.** An AccessKit tree is built from the widgets.
 - **Internationalization.** Fluent messages, number and date formatting.
-- **HiDPI.** Layout in logical pixels, painting in physical pixels.
-- **Testable.** `hey-test` simulates clicks, typing and keys, and compares golden screenshots byte for byte.
+- **AI agents.** `hey-agent` exposes a semantic tree with `key:`, `label:`, `role:` and `a11y:` selectors, drives an app by meaning rather than coordinates, serves it over MCP (JSON-RPC over stdio or TCP), validates generated UI patches, and replays recorded sessions with self-healing selectors.
 
-**Widgets:** Button, Label, TextInput, TextArea, List, Tabs, Checkbox, Radio, Toggle, Slider, ProgressBar, Panel, Icon; overlays: Dropdown, Menu, Modal, Tooltip.
+**Widgets:** Button, Label, TextInput, TextArea, List, Tabs, Checkbox, Radio, Toggle, Slider, ProgressBar, Panel, Icon, Canvas, Dock, GlassPanel; overlays: Dropdown, Menu, Modal, Tooltip, Toast.
 
 ## Quick start
 
@@ -72,10 +93,11 @@ fn view(m: &Model) -> Vec<View<Msg>> {
 }
 
 fn main() {
-    let font = "design/fonts/onest/Onest[wght].ttf";
-    App::new(Model::default()).update(update).view(view).theme(Theme::dark()).font(font).title("Counter").run().unwrap();
+    App::new(Model::default()).update(update).view(view).theme(Theme::dark()).title("Counter").run().unwrap();
 }
 ```
+
+No font is required: the bundled Onest font is used unless you add your own with `App::font`.
 
 Run the bundled examples from a clone:
 
@@ -83,9 +105,11 @@ Run the bundled examples from a clone:
 cargo run -p counter
 cargo run -p todo
 cargo run -p gallery
+cargo run -p hey-shell --example multi_window
+cargo run -p hey-shell --example docking
 ```
 
-The full walkthrough is in [Getting started](Docs/GETTING_STARTED.md).
+The full walkthrough is in [Getting started](Docs/GETTING_STARTED.md), and recipes are in the [Cookbook](Docs/COOKBOOK.md).
 
 ## Architecture
 
@@ -95,19 +119,22 @@ OS event -> widget -> Msg -> update(&mut Model, Msg) -> view(&Model) -> reconcil
 
 | Crate | Role |
 |---|---|
-| `hey-core` | Geometry, colors, ids, arena tree, callbacks |
-| `hey-layout` | Flexbox layout |
-| `hey-style` | Design tokens, themes, system appearance |
-| `hey-text` | Fonts, shaping, bidi, wrapping, text editing |
+| `hey-core` | Geometry, colours (Oklch, APCA, HDR), ids, arena tree, callbacks |
+| `hey-layout` | Flexbox layout, LTR and RTL |
+| `hey-style` | Design tokens, themes, highlight effects, system appearance; `hey-style` CLI for token checks and export |
+| `hey-text` | Fonts, shaping, bidi, emoji, wrapping, text editing |
 | `hey-draw` | Display list (`DrawCmd`) |
 | `hey-render-cpu` | Reference CPU rasterizer |
-| `hey-render-gpu` | `wgpu` renderer |
-| `hey-widgets` | Widgets, overlays, `Ui` |
-| `hey-shell` | Window, event loop, `App` (winit, softbuffer) |
-| `hey-icons`, `hey-i18n` | Icon set; Fluent and formatting |
-| `hey-test` | Test harness and golden screenshots |
+| `hey-render-gpu` | `wgpu` renderer (optional) |
+| `hey-motion` | Springs, decay, scrolling physics |
+| `hey-materials` | Optical material presets and `GlassPanel` |
+| `hey-widgets` | Widgets, overlays, `Ui`, inspector |
+| `hey-shell` | Windows, event loop, `App`, time travel, session recording (winit; softbuffer for the CPU path) |
+| `hey-icons`, `hey-i18n` | Icon set; Fluent, formatting, pseudo-locale |
+| `hey-test` | Test harness, `TestApp`, golden screenshots, accessibility and layout audits |
+| `hey-agent` | Semantic tree, selectors, MCP server, generative UI |
 
-Design decisions are recorded as [ADRs](Docs/ADR/README.md); see also [Architecture](Docs/ARCHITECTURE.md).
+Design decisions are recorded as [ADRs](Docs/ADR/README.md); see also [Architecture](Docs/ARCHITECTURE.md) and [Binary size](Docs/BINARY_SIZE.md).
 
 ## Performance
 
@@ -124,7 +151,11 @@ Linux and macOS numbers are not measured yet.
 
 ## Platforms
 
-Windows is the primary target and the only platform with manual QA so far. Linux and macOS go through winit. Linux is in CI; manual QA of its native integration (file dialogs, drag and drop, clipboard, IME) is planned for 0.3.0. macOS is not in CI and has no manual QA yet. See the [Roadmap](Docs/ROADMAP.md).
+Windows is the primary target and the only platform with manual QA so far. Linux runs in CI (build and the full test suite, headless replay included); manual QA of its native integration (file dialogs, drag and drop, clipboard, IME) is planned for 0.3.0. macOS is untested: it is not in CI and gets no manual QA until hardware is available.
+
+## What's next
+
+0.3.0 makes Linux a supported platform and automates releases; 0.4.0 adds the widgets desktop tools need (`Table`, `TreeView`, menu bar, command palette, `Splitter`); 0.5.0 targets large data and performance; later releases cover accessibility, motion and text polish, and an API freeze before 1.0. See the [release plan](Docs/ROADMAP.md#release-plan-after-021).
 
 ## Contributing
 
@@ -132,7 +163,7 @@ Issues and pull requests are welcome. Run the checks before submitting:
 
 ```sh
 cargo fmt --all
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
