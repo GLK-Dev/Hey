@@ -6,7 +6,7 @@ use crate::widgets::text_style;
 use hey_core::{Callback, Modifiers, MsgSink, NodeId, Point, Rect, Size};
 use hey_draw::{Border, DisplayList, DrawCmd};
 use hey_layout::Style;
-use hey_style::WidgetState;
+use hey_style::{Easing, NotifyStyle, WidgetState};
 use hey_text::layout;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -370,5 +370,112 @@ impl<Msg: 'static> Widget<Msg> for Modal<Msg> {
             _ => return false,
         };
         true
+    }
+}
+
+/// A short notification in the bottom trailing corner of the window that enters in the theme's
+/// notify style (`Theme::highlight.notify`): Industrial slides it in from the trailing edge while
+/// it fades in, Night Ops reveals it with a scan line from top to bottom, and Zeta shows it at
+/// once with a blinking top strip. Progress comes from [`Env::clock_ms`], so every frame depends
+/// only on the ticks so far; reduced motion (a zero `notify_ms`) shows the final frame at once.
+///
+/// A toast takes no input and does not close itself: the app closes it with
+/// [`Ui::close_overlay`] (for example after a timer). Its place is fixed when it opens, from the
+/// window size of the last paint and the reading direction.
+pub struct Toast {
+    text: String,
+    /// Clock value when the toast opened.
+    start: f64,
+}
+
+impl Toast {
+    /// Height of the accent strip along the top edge.
+    const STRIP: f32 = 2.0;
+
+    /// Opens a toast with `text` in the bottom trailing corner (bottom right, or bottom left when
+    /// the UI runs right to left). Call it after the first paint, which records the window size.
+    pub fn show<Msg: 'static>(ui: &mut Ui<Msg>, text: &str) -> OverlayId {
+        let env = ui.env.clone();
+        let pad = env.theme.space(12.0);
+        let margin = env.theme.space(16.0);
+        let l = layout(&env.fonts, text, &text_style(&env, None, false));
+        let (w, h) = (l.width.ceil() + 2.0 * pad, l.height.ceil() + 2.0 * pad + Self::STRIP);
+        let vp = ui.overlays().viewport();
+        let x = if env.rtl() { margin } else { vp.w - margin - w };
+        let rect = Rect::new(x, vp.h - margin - h, w, h);
+        ui.open_overlay(rect, Toast { text: text.into(), start: env.clock_ms() }, OverlayKind::Tooltip)
+    }
+
+    /// Entrance progress `0..=1`; a zero `notify_ms` is done at once.
+    fn progress(&self, env: &Env) -> f32 {
+        let ms = env.theme.highlight.notify_ms;
+        if ms <= 0.0 {
+            return 1.0;
+        }
+        (((env.clock_ms() - self.start) / ms as f64) as f32).clamp(0.0, 1.0)
+    }
+
+    /// Draws the panel, accent strip (if `strip`) and text at `rect`, with every colour's alpha
+    /// scaled by `k`.
+    fn draw(&self, env: &Env, rect: Rect, k: f32, strip: bool, out: &mut DisplayList) {
+        let p = &env.theme.palette;
+        let fade = |c: hey_core::Color| c.with_alpha((c.a as f32 * k).round() as u8);
+        let chamfer = env.theme.chamfer_small();
+        out.push(DrawCmd::Rect {
+            rect,
+            fill: fade(p.panel),
+            border: Some(Border { width: 1.0, color: fade(p.line) }),
+            chamfer,
+            shadow: None,
+        });
+        if strip {
+            // Inset by the bevel so the strip stays inside chamfered corners.
+            out.push(DrawCmd::fill(Rect::new(rect.x + chamfer, rect.y, rect.w - 2.0 * chamfer, Self::STRIP), fade(p.focus)));
+        }
+        let pad = env.theme.space(12.0);
+        push_text(env, &self.text, Point::new(rect.x + pad, rect.y + Self::STRIP + pad), fade(p.text), out);
+    }
+}
+
+impl<Msg: 'static> Widget<Msg> for Toast {
+    fn a11y(&self) -> Option<A11y> {
+        Some(A11y::new(Role::Status, self.text.clone()))
+    }
+
+    fn transitioning(&self, env: &Env) -> bool {
+        self.progress(env) < 1.0
+    }
+
+    fn paint(&self, env: &Env, rect: Rect, _state: WidgetState, out: &mut DisplayList) {
+        let hl = &env.theme.highlight;
+        let t = self.progress(env);
+        match hl.notify {
+            NotifyStyle::Fade => self.draw(env, rect, Easing::EaseOut.apply(t), true, out),
+            // Glides in from the trailing edge (right in LTR, left in RTL) while fading in.
+            NotifyStyle::Slide => {
+                let k = Easing::EaseOut.apply(t);
+                let dx = hl.notify_offset * (1.0 - k) * if env.rtl() { -1.0 } else { 1.0 };
+                self.draw(env, Rect::new(rect.x + dx, rect.y, rect.w, rect.h), k, true, out);
+            }
+            // Revealed top to bottom behind a scan line.
+            NotifyStyle::Scan if t < 1.0 => {
+                let y = rect.y + rect.h * t;
+                out.push(DrawCmd::ClipPush(Rect::new(rect.x, rect.y, rect.w, rect.h * t)));
+                self.draw(env, rect, 1.0, true, out);
+                out.push(DrawCmd::ClipPop);
+                out.push(DrawCmd::Line {
+                    a: Point::new(rect.x, y),
+                    b: Point::new(rect.right(), y),
+                    width: 2.0,
+                    color: env.theme.palette.focus,
+                });
+            }
+            NotifyStyle::Scan => self.draw(env, rect, 1.0, true, out),
+            // Shown at once; the strip goes dark in the second and fourth quarters.
+            NotifyStyle::Instant => {
+                let lit = t >= 1.0 || ((t * 4.0).floor() as u32).is_multiple_of(2);
+                self.draw(env, rect, 1.0, lit, out);
+            }
+        }
     }
 }

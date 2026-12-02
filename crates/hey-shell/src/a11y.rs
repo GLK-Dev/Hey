@@ -38,6 +38,7 @@ fn role(r: Role) -> AkRole {
         Role::ComboBox => AkRole::ComboBox,
         Role::Tooltip => AkRole::Tooltip,
         Role::Dialog => AkRole::Dialog,
+        Role::Status => AkRole::Status,
         _ => AkRole::GenericContainer,
     }
 }

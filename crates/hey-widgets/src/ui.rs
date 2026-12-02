@@ -763,7 +763,8 @@ impl<Msg: 'static> Ui<Msg> {
     }
 
     /// True while a finite animation runs: a hover/press/focus crossfade, a hover or focus effect,
-    /// a smooth scroll, a layout morph or a moving selection highlight (List, Tabs). Unlike
+    /// a smooth scroll, a layout morph, a moving selection highlight (List, Tabs) or a toast
+    /// entering. Unlike
     /// [`Ui::animating`] it ignores looping animations,
     /// so tests can wait for it to become false before taking a screenshot.
     pub fn transitioning(&self) -> bool {
@@ -776,6 +777,7 @@ impl<Msg: 'static> Ui<Msg> {
             || !self.scrolls.is_empty()
             || self.morphs.values().any(|m| !m.is_settled())
             || self.nodes.values().any(|n| n.widget.transitioning(&self.env))
+            || self.overlays.iter().any(|o| o.widget.transitioning(&self.env))
     }
 
     /// Restarts the hover and focus effect clocks when the hovered or focused node changes.

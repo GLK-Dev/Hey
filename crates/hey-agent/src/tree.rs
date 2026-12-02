@@ -55,6 +55,7 @@ pub fn role_name(role: Role) -> &'static str {
         Role::ComboBox => "ComboBox",
         Role::Tooltip => "Tooltip",
         Role::Dialog => "Dialog",
+        Role::Status => "Status",
         _ => "Unknown",
     }
 }
@@ -79,6 +80,7 @@ pub fn parse_role(name: &str) -> Option<Role> {
         "combobox" | "dropdown" => Some(Role::ComboBox),
         "tooltip" => Some(Role::Tooltip),
         "dialog" | "modal" => Some(Role::Dialog),
+        "status" | "toast" => Some(Role::Status),
         _ => None,
     }
 }

@@ -25,7 +25,7 @@ pub use clipboard::{set_clipboard, SharedClipboard};
 pub use controls::{Checkbox, ProgressBar, Radio, RadioGroup, Slider, Toggle};
 pub use dock::{dock_view, Dock, DockNode, DropZone, PanelId};
 pub use list::List;
-pub use overlay::{Dropdown, Menu, Modal, Tooltip};
+pub use overlay::{Dropdown, Menu, Modal, Toast, Tooltip};
 pub use textarea::TextArea;
 pub use ui::{Env, FrameStats, OverlayId, OverlayKind, Overlays, Ui, Widget};
 pub use view::View;

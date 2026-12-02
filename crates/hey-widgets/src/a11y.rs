@@ -43,6 +43,8 @@ pub enum Role {
     Tooltip,
     /// Modal dialog.
     Dialog,
+    /// Status message announced without taking focus (a toast).
+    Status,
 }
 
 /// What a widget exposes to assistive technology.
