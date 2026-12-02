@@ -13,6 +13,7 @@ mod dock;
 mod list;
 mod overlay;
 mod scrollbar;
+mod select_fx;
 mod textarea;
 mod ui;
 mod view;

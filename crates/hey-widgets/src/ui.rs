@@ -68,6 +68,11 @@ pub trait Widget<Msg> {
     fn ticking(&self) -> bool {
         false
     }
+    /// True while the widget runs a finite animation driven by [`Env::clock_ms`] (a selection
+    /// highlight moving); [`Ui::transitioning`] then keeps requesting frames.
+    fn transitioning(&self, _env: &Env) -> bool {
+        false
+    }
     /// Whether the widget takes keyboard focus (Tab order).
     fn focusable(&self) -> bool {
         false
@@ -758,13 +763,19 @@ impl<Msg: 'static> Ui<Msg> {
     }
 
     /// True while a finite animation runs: a hover/press/focus crossfade, a hover or focus effect,
-    /// a smooth scroll or a layout morph. Unlike [`Ui::animating`] it ignores looping animations,
+    /// a smooth scroll, a layout morph or a moving selection highlight (List, Tabs). Unlike
+    /// [`Ui::animating`] it ignores looping animations,
     /// so tests can wait for it to become false before taking a screenshot.
     pub fn transitioning(&self) -> bool {
         let hl = &self.env.theme.highlight;
         let hover = self.hover_fx.is_some_and(|(_, e)| hl.hover != HoverStyle::Fill && e < hl.hover_ms);
         let focus = self.focus_fx.is_some_and(|(_, e)| e < focus_span(hl));
-        hover || focus || !self.fades.is_empty() || !self.scrolls.is_empty() || self.morphs.values().any(|m| !m.is_settled())
+        hover
+            || focus
+            || !self.fades.is_empty()
+            || !self.scrolls.is_empty()
+            || self.morphs.values().any(|m| !m.is_settled())
+            || self.nodes.values().any(|n| n.widget.transitioning(&self.env))
     }
 
     /// Restarts the hover and focus effect clocks when the hovered or focused node changes.

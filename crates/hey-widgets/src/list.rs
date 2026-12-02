@@ -1,6 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
 use crate::a11y::{A11y, Role};
+use crate::select_fx::{mark, FxState, SelectFx};
 use crate::ui::{Env, Ui, Widget};
 use crate::widgets::text_style;
 use hey_core::{Callback, Modifiers, MsgSink, NodeId, Point, Rect, Size};
@@ -13,7 +14,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 /// List of rows with single selection: wheel scrolling, arrows/Home/End/PageUp/PageDown,
-/// click to select. Only visible rows are drawn. Selection is a `Callback<Msg, usize>`.
+/// click to select. Only visible rows are drawn. Selection is a `Callback<Msg, usize>`. When the
+/// selection changes, the highlight moves in the theme's select style (`Theme::highlight.select`).
 pub struct List<Msg> {
     items: Vec<String>,
     /// Stable identity of each row (the row index for unkeyed lists).
@@ -25,6 +27,7 @@ pub struct List<Msg> {
     /// Row height and visible height at the last paint.
     row_h: Cell<f32>,
     view_h: Cell<f32>,
+    fx: SelectFx,
 }
 
 impl<Msg: 'static> List<Msg> {
@@ -77,6 +80,7 @@ impl<Msg: 'static> List<Msg> {
             follow: Cell::new(false),
             row_h: Cell::new(row_h),
             view_h: Cell::new(h - 2.0),
+            fx: SelectFx::default(),
         };
         ui.add_widget(parent, Style::leaf(), w, move |_| Size::new(width, h))
     }
@@ -101,12 +105,13 @@ impl<Msg: 'static> List<Msg> {
 impl<Msg: 'static> Widget<Msg> for List<Msg> {
     fn save_state(&self) -> Option<Box<dyn std::any::Any>> {
         let key = self.selected.and_then(|i| self.keys.get(i).copied());
-        Some(Box::new((key, self.scroll.get())))
+        Some(Box::new((key, self.scroll.get(), self.fx.save(|i| self.keys.get(i).copied()))))
     }
 
     fn load_state(&mut self, state: Box<dyn std::any::Any>) {
-        if let Ok(s) = state.downcast::<(Option<u64>, f32)>() {
-            let (key, scroll) = *s;
+        if let Ok(s) = state.downcast::<(Option<u64>, f32, FxState<u64>)>() {
+            let (key, scroll, fx) = *s;
+            self.fx.load(fx, |k| self.keys.iter().position(|x| *x == k));
             self.selected = key.and_then(|k| self.keys.iter().position(|x| *x == k));
             self.scroll.set(scroll.clamp(0.0, self.max_scroll()));
             self.follow.set(false);
@@ -146,15 +151,24 @@ impl<Msg: 'static> Widget<Msg> for List<Msg> {
 
         let clip = Rect::new(rect.x + 1.0, rect.y + 1.0, rect.w - 2.0, view_h);
         out.push(DrawCmd::ClipPush(clip));
+        let mv = self.fx.observe(env, self.selected);
+        if let Some(cur) = self.selected {
+            let row = |i: usize| Rect::new(clip.x, clip.y + i as f32 * rh - sc, clip.w, rh);
+            let visible = |r: &Rect| r.bottom() > clip.y && r.y < clip.bottom();
+            let m = mark(env, mv.map_or(row(cur), |(f, _)| row(f)), row(cur), mv.map(|(_, t)| t));
+            if let Some(r) = m.rect.filter(visible) {
+                out.push(DrawCmd::fill(r, p.selection));
+            }
+            if m.flash && visible(&row(cur)) {
+                out.push(DrawCmd::fill(row(cur), p.focus.with_alpha(p.focus.a / 3)));
+            }
+        }
         let first = (sc / rh).floor() as usize;
         let last = (((sc + view_h) / rh).ceil() as usize).min(self.items.len());
         let color = if state.disabled() { p.text_disabled } else { p.text };
         let pad = t.space(10.0);
         for i in first..last {
             let y = clip.y + i as f32 * rh - sc;
-            if self.selected == Some(i) {
-                out.push(DrawCmd::fill(Rect::new(clip.x, y, clip.w, rh), p.selection));
-            }
             let l = layout(&env.fonts, &self.items[i], &text_style(env, None, false));
             let origin = Point::new(clip.x + pad, y + (rh - l.height) / 2.0);
             for run in l.to_runs(origin, color) {
@@ -170,6 +184,9 @@ impl<Msg: 'static> Widget<Msg> for List<Msg> {
             out.push(DrawCmd::fill(Rect::new(clip.x + clip.w - w - 1.0, bar_y, w, bar_h), p.line));
         }
         out.push(DrawCmd::ClipPop);
+    }
+    fn transitioning(&self, env: &Env) -> bool {
+        self.fx.transitioning(env, self.selected)
     }
     fn focusable(&self) -> bool {
         true

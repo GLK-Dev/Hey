@@ -2,6 +2,7 @@
 
 use crate::a11y::{A11y, Role};
 use crate::clipboard::SharedClipboard;
+use crate::select_fx::{mark, FxState, SelectFx};
 use crate::ui::{Env, Ui, Widget};
 use hey_core::{Callback, Modifiers, MsgSink, NodeId, Point, Rect, Size};
 use hey_draw::{Border, DisplayList, DrawCmd};
@@ -200,11 +201,16 @@ impl<Msg> Widget<Msg> for Panel {
 }
 
 /// Tab strip. The active tab merges with the panel below it (`Panel::add_attached`):
-/// the strip baseline breaks under the active tab. ←/→/Home/End switch tabs.
+/// the strip baseline breaks under the active tab. ←/→/Home/End switch tabs. When the active tab
+/// changes, its highlight moves in the theme's select style (`Theme::highlight.select`). In RTL the
+/// tabs run right to left and the arrow keys follow them.
 pub struct Tabs<Msg> {
     labels: Vec<String>,
     active: usize,
     on_change: Callback<Msg, usize>,
+    fx: SelectFx,
+    /// Direction at the last paint, so the arrow keys follow the visual order.
+    rtl: Cell<bool>,
 }
 
 fn tab_widths(env: &Env, labels: &[String]) -> Vec<f32> {
@@ -222,7 +228,8 @@ impl<Msg: 'static> Tabs<Msg> {
             Size::new(tab_widths(&env, &l2).iter().sum(), h)
         };
         let active = active.min(labels.len().saturating_sub(1));
-        ui.add_widget(parent, Style::leaf(), Tabs { labels, active, on_change }, measure)
+        let tabs = Tabs { labels, active, on_change, fx: SelectFx::default(), rtl: Cell::new(false) };
+        ui.add_widget(parent, Style::leaf(), tabs, measure)
     }
 
     fn select(&mut self, i: usize, sink: &MsgSink<Msg>) {
@@ -231,32 +238,73 @@ impl<Msg: 'static> Tabs<Msg> {
             self.on_change.emit(sink, i);
         }
     }
+
+    /// The tab rects in `rect`, in label order, mirrored in RTL.
+    fn tab_rects(&self, env: &Env, rect: Rect) -> Vec<Rect> {
+        let mut x = rect.x;
+        tab_widths(env, &self.labels)
+            .into_iter()
+            .map(|w| {
+                let r = env.flip(Rect::new(x, rect.y, w, rect.h), rect);
+                x += w;
+                r
+            })
+            .collect()
+    }
+
+    fn current(&self) -> Option<usize> {
+        (self.active < self.labels.len()).then_some(self.active)
+    }
 }
 
 impl<Msg: 'static> Widget<Msg> for Tabs<Msg> {
+    fn save_state(&self) -> Option<Box<dyn std::any::Any>> {
+        Some(Box::new(self.fx.save(Some)))
+    }
+    fn load_state(&mut self, state: Box<dyn std::any::Any>) {
+        if let Ok(s) = state.downcast::<FxState<usize>>() {
+            let n = self.labels.len();
+            self.fx.load(*s, |i| (i < n).then_some(i));
+        }
+    }
     fn a11y(&self) -> Option<A11y> {
         Some(A11y::new(Role::TabList, "").value(self.labels.get(self.active).cloned().unwrap_or_default()))
     }
     fn cursor(&self) -> hey_core::CursorIcon {
         hey_core::CursorIcon::Pointer
     }
+    fn transitioning(&self, env: &Env) -> bool {
+        self.fx.transitioning(env, self.current())
+    }
     fn paint(&self, env: &Env, rect: Rect, state: WidgetState, out: &mut DisplayList) {
         let p = &env.theme.palette;
-        let widths = tab_widths(env, &self.labels);
+        self.rtl.set(env.rtl());
+        let tabs = self.tab_rects(env, rect);
+        let current = self.current();
+        let mv = self.fx.observe(env, current);
+        let m = current.map(|a| mark(env, mv.map_or(tabs[a], |(f, _)| tabs[f]), tabs[a], mv.map(|(_, t)| t)));
+        // Fills first, so a moving highlight can cross the neighbouring tabs.
+        for (i, tab) in tabs.iter().enumerate() {
+            let lit = mv.is_none() && current == Some(i);
+            out.push(DrawCmd::fill(*tab, if lit { p.panel } else { p.tab_inactive }));
+        }
+        if let (Some(m), Some(a), Some(_)) = (&m, current, mv) {
+            if let Some(r) = m.rect {
+                out.push(DrawCmd::fill(r, p.panel));
+            }
+            if m.flash {
+                out.push(DrawCmd::fill(tabs[a], p.focus.with_alpha(p.focus.a / 3)));
+            }
+        }
         let (top, bottom) = (rect.y + 0.5, rect.bottom() - 0.5);
-        let mut x = rect.x;
-        let mut gap = (rect.x, rect.x);
-        for (i, (label, w)) in self.labels.iter().zip(&widths).enumerate() {
-            let active = i == self.active;
-            let tab = Rect::new(x, rect.y, *w, rect.h);
-            out.push(DrawCmd::fill(tab, if active { p.panel } else { p.tab_inactive }));
+        for (i, (label, tab)) in self.labels.iter().zip(&tabs).enumerate() {
             let l = layout(&env.fonts, label, &text_style(env, None, false));
-            let color = if active { p.text } else { p.text_muted };
-            let origin = Point::new(x + (w - l.width) / 2.0, rect.y + (rect.h - l.height) / 2.0);
+            let color = if current == Some(i) { p.text } else { p.text_muted };
+            let origin = Point::new(tab.x + (tab.w - l.width) / 2.0, rect.y + (rect.h - l.height) / 2.0);
             for run in l.to_runs(origin, color) {
                 out.push(DrawCmd::Text(run));
             }
-            let (l_, r_) = (x + 0.5, x + w - 0.5);
+            let (l_, r_) = (tab.x + 0.5, tab.right() - 0.5);
             for (a, b) in [
                 (Point::new(l_, bottom), Point::new(l_, top)),
                 (Point::new(l_, top), Point::new(r_, top)),
@@ -264,24 +312,23 @@ impl<Msg: 'static> Widget<Msg> for Tabs<Msg> {
             ] {
                 out.push(DrawCmd::Line { a, b, width: 1.0, color: p.line });
             }
-            if active {
-                gap = (x + 1.0, x + w - 1.0);
-                if state.focused() {
-                    let f = Rect::new(x + 3.0, rect.y + 3.0, w - 6.0, rect.h - 6.0);
-                    out.push(DrawCmd::Rect {
-                        rect: f,
-                        fill: hey_core::Color::TRANSPARENT,
-                        border: Some(Border { width: env.theme.focus_width, color: p.focus }),
-                        chamfer: 0.0,
-                        shadow: None,
-                    });
-                }
-            }
-            x += w;
         }
-        // Baseline: left and right of the active tab.
+        if let (Some(a), true) = (current, state.focused()) {
+            let t = tabs[a];
+            out.push(DrawCmd::Rect {
+                rect: Rect::new(t.x + 3.0, rect.y + 3.0, t.w - 6.0, rect.h - 6.0),
+                fill: hey_core::Color::TRANSPARENT,
+                border: Some(Border { width: env.theme.focus_width, color: p.focus }),
+                chamfer: 0.0,
+                shadow: None,
+            });
+        }
+        // Baseline: on both sides of the highlighted tab (whole while a blink hides it).
+        let lo = tabs.iter().fold(rect.x, |a, t| a.min(t.x));
+        let hi = tabs.iter().fold(rect.right(), |a, t| a.max(t.right()));
+        let (g0, g1) = m.and_then(|m| m.rect).map_or((lo, lo), |r| (r.x + 1.0, r.right() - 1.0));
         let y = rect.bottom() - 0.5;
-        for (a, b) in [(rect.x, gap.0), (gap.1, rect.right().max(x))] {
+        for (a, b) in [(lo, g0), (g1, hi)] {
             if b > a {
                 out.push(DrawCmd::Line { a: Point::new(a, y), b: Point::new(b, y), width: 1.0, color: p.line });
             }
@@ -291,13 +338,8 @@ impl<Msg: 'static> Widget<Msg> for Tabs<Msg> {
         true
     }
     fn click(&mut self, env: &Env, rect: Rect, pos: Point, sink: &MsgSink<Msg>) {
-        let mut x = rect.x;
-        for (i, w) in tab_widths(env, &self.labels).iter().enumerate() {
-            if pos.x >= x && pos.x < x + w {
-                self.select(i, sink);
-                return;
-            }
-            x += w;
+        if let Some(i) = self.tab_rects(env, rect).iter().position(|t| pos.x >= t.x && pos.x < t.right()) {
+            self.select(i, sink);
         }
     }
     fn key(&mut self, code: &str, _mods: Modifiers, sink: &MsgSink<Msg>) -> bool {
@@ -305,9 +347,13 @@ impl<Msg: 'static> Widget<Msg> for Tabs<Msg> {
         if n == 0 {
             return false;
         }
+        let (back, forward) = (self.active.saturating_sub(1), (self.active + 1).min(n - 1));
+        let rtl = self.rtl.get();
         let i = match code {
-            "ArrowLeft" => self.active.saturating_sub(1),
-            "ArrowRight" => (self.active + 1).min(n - 1),
+            "ArrowLeft" if rtl => forward,
+            "ArrowRight" if rtl => back,
+            "ArrowLeft" => back,
+            "ArrowRight" => forward,
             "Home" => 0,
             "End" => n - 1,
             _ => return false,
