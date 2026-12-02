@@ -19,7 +19,7 @@ An application built on Hey only links what it uses. Two things decide the size:
 
 ```toml
 [dependencies]
-hey-shell = { version = "0.1", default-features = false }
+hey-shell = { version = "0.2", default-features = false }
 ```
 
 With `gpu` off, `HEY_RENDERER=gpu` falls back to the CPU renderer with a message on stderr.

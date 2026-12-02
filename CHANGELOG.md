@@ -4,6 +4,8 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Fixed
 - Default-ignorable characters (ZWJ, ZWSP, word joiner, variation selectors such as VS16, tags) no longer split a run or fall back to `.notdef`: `hey-text` keeps them in the run of their base character, so `a` + ZWJ + `b` or an emoji with VS16 no longer shows tofu.
 - Text scale applied after the first build (system `TextScaleFactor` at window creation, or a live change) left widgets sized for 100%: `Ui::reconcile` kept leaves whose props were unchanged. A size-affecting `set_theme` (font size or scale) now rebuilds leaves, with state and focus carried over; a dark/light switch still keeps them.

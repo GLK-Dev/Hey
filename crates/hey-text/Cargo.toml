@@ -10,8 +10,8 @@ repository.workspace = true
 description = "Fonts, text shaping, bidi layout and editing for the Hey UI framework"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.1.0" }
-hey-draw = { path = "../hey-draw", version = "0.1.0" }
+hey-core = { path = "../hey-core", version = "0.2.0" }
+hey-draw = { path = "../hey-draw", version = "0.2.0" }
 unicode-segmentation = { workspace = true }
 unicode-bidi = { workspace = true }
 fontdue = { workspace = true }

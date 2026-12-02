@@ -1,6 +1,6 @@
-# What's new since 0.1.0
+# What's new in 0.2.0
 
-Everything below is on `main` and not yet in a published release. The full list, with API names and breaking changes, is in [`CHANGELOG.md`](https://github.com/GLK-Dev/Hey/blob/main/CHANGELOG.md) under *Unreleased*.
+Everything below shipped in 0.2.0 (2026-12-02), the first release after 0.1.0. The full list, with API names and breaking changes, is in [`CHANGELOG.md`](https://github.com/GLK-Dev/Hey/blob/main/CHANGELOG.md) under *0.2.0*.
 
 ## Text
 

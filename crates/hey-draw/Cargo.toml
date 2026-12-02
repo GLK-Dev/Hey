@@ -10,4 +10,4 @@ repository.workspace = true
 description = "Display list and drawing primitives for the Hey UI framework"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.1.0" }
+hey-core = { path = "../hey-core", version = "0.2.0" }
