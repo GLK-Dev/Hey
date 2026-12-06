@@ -17,26 +17,28 @@ Linux (WSL2 Ubuntu with WSLg, Ryzen 9 5950X, release, `examples/counter`): first
 
 Open measurement gaps: macOS numbers and Linux on real hardware. Measure with the `hey-shell/profiling` feature: the shell logs `first_frame_ms` once.
 
-## Current status (0.3.0, 2026-12-02)
+## Current status (2026-12-06, post-0.3.0 on `main`)
 
-0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. 0.3.0 added Linux high contrast and reduced motion queries, the first-frame marker, CI doc and package gates and the release workflow; its manual QA items are still open (see below). Open items from the sections below are carried into the release plan.
+0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. 0.3.0 added Linux high contrast and reduced motion queries, the first-frame marker, CI doc and package gates and the release workflow. On `main` (unreleased), 0.3.1 (desktop widgets and `examples/explorer`), 0.3.2 (virtualization, CPU tile damage tracking and CI perf budgets) and the automated gates of 0.3.3 (roving tab index, `KeyboardUnreachable`, polite live-region status nodes and OS text-scale queries) are implemented; manual OS and screen-reader QA items remain open. See `PLAN_AUDIT_REPORT.md` for the full 2026-12-06 roadmap and architecture audit.
 
-## 0.1.0 release gate (open items moved to 0.3.0 and 0.8.0)
+## 0.1.0 release gate (open items moved to 0.7.0 and 0.8.0)
 
 Goal: the first publishable version.
 
-Deferred by the owner (2026-11-26): crates.io work (name check, `cargo package` CI gate, publishing). Development continues with 0.2; these items stay open.
+Deferred by the owner (2026-11-26): crates.io work (name check, publishing) and the final API freeze review (`0.8.0`).
 
-- [ ] API review using the checklist in `API_POLICY.md`:
+- [ ] API review using the checklist in `API_POLICY.md` (final gate in `0.8.0`):
   - [x] `#![warn(missing_docs)]` in every public crate, with every public item documented (all 15 crates).
-  - [x] `#[non_exhaustive]` on `UiEvent`, `DrawCmd`, `Role` and `GpuError`.
+  - [x] `#[non_exhaustive]` on `UiEvent`, `MouseButton`, `DrawCmd`, `Role` and `GpuError`.
   - [x] Typed errors: `hey_shell::Error`, `hey_i18n::I18nError`.
   - [x] No `unwrap` in library code outside tests (shell runtime failures no longer panic; the remaining `expect` calls document internal invariants).
   - [x] No `taffy` / `winit` / `wgpu` / `fontdue` types in public signatures unless intended (only `GpuRenderer::new_for_window` takes a wgpu surface target, on purpose).
-- [ ] Check that the `hey-*` names are free on crates.io; reserve them if not.
-- [ ] CI: add macOS to the matrix; add a `cargo package` check and a `cargo doc` warnings gate.
-- [ ] Publish in dependency order: core, draw, layout, style, text, i18n, icons, render-cpu, render-gpu, widgets, shell, test. Needs owner approval and a crates.io token.
-- [ ] Manual QA that tests cannot cover: Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, a screen reader, `auto_theme` with a real OS switch, macOS Cmd shortcuts.
+  - [ ] Final pre-freeze audit of Public-tier structs, builders and `Widget` extension hooks (`0.8.0`).
+- [x] CI: `cargo package` dry run and `cargo doc` warnings gate (`0.3.0`).
+- [ ] CI: add macOS to the build/test matrix (`0.7.0`).
+- [ ] Check that the `hey-*` names are free on crates.io; reserve them if not (`0.8.0` or earlier).
+- [ ] Publish in dependency order (`API_POLICY.md` tiers): `core`, `draw`, `layout`, `style`, `text`, `i18n`, `icons`, `materials`, `motion`, `render-cpu`, `render-gpu`, `widgets`, `charts`, `term`, `export`, `shell`, `test`, `agent`. Needs owner approval and a crates.io token (`0.8.0`).
+- [ ] Manual QA that tests cannot cover: IME, a screen reader, `auto_theme` with a real OS switch, macOS Cmd shortcuts (`Docs/QA.md` in `0.7.0` / `0.9.0`; Ctrl+Shift+F12, minimize/restore and `HEY_VSYNC=0` were scripted on Windows in `0.3.0`).
 
 ## Everyday widgets and input (shipped in 0.2.0)
 
@@ -140,9 +142,9 @@ Goal: large data stays inside the frame budget.
 - [x] Virtualized `List`: `List::add_lazy` reads only the visible rows.
 - [x] Virtualized `TreeView`: `TreeView::cached(revision, items_fn)` builds the items only when the revision changes and never hashes them (children were already loaded on demand with `TreeItem::lazy`).
 - [x] Tile damage tracking on the CPU (`hey-render-cpu`, 64 px tiles): a tile whose command sequence is unchanged keeps its pixels, the others are redrawn, pixel-identical to a full redraw. Frames with a `Material` are drawn in full (it samples the backdrop). `CpuRenderer::tile_stats()` reports the redrawn tiles.
-- [ ] Deferred to a later milestone: scissored partial redraw on the GPU renderer. It needs a retained render target and parity tests against the CPU on a real adapter, which CI does not have.
+- [ ] Deferred to `0.5.0`: scissored partial redraw on the GPU renderer (needs a retained render target and parity tests against the CPU; shared with `InkCanvas` in `0.4.3`).
 - [x] Incremental line layout in `TextArea`: paragraph-level layout cache; an edit relays out only the changed paragraphs.
-- [ ] Deferred to a later milestone: `TextArea` first layout of a 1 MB document still shapes every paragraph (O(n), once). Laying out only the paragraphs near the viewport needs estimated line counts and scroll anchoring.
+- [ ] Deferred to `0.5.0`: `TextArea` first layout of a 1 MB document still shapes every paragraph (O(n), once). Laying out only the paragraphs near the viewport needs estimated line counts and scroll anchoring.
 - [x] A performance budget in CI (`perf` job, pull requests only): the base and the PR are benchmarked on the same runner, `.github/scripts/perf_compare.py` warns at +10% and fails at +25%, and the `counter` binary size goes to the job summary (warning above 8 MB). The GPU benchmark is not run in CI (no adapter).
 
 Acceptance (met): a 100k-row table renders at 16 ms per frame or less on the CPU backend at 1080p (`table_100k_cpu_frame_1080p`: about 3.9 ms for paint and raster), and a partial update repaints less than half of the pixels (`only_changed_tiles_are_drawn`; `ui_cpu_partial_update_1080p`: about 1.2 ms).
@@ -158,30 +160,23 @@ Goal: every control is usable from the keyboard and a screen reader.
 
 Acceptance: an NVDA session completes the main flows of `examples/explorer`.
 
-### 0.3.4: motion and text polish
+### 0.3.4: layers, motion, text polish and core safety invariants
 
-Goal: close the open items of Phase 12 and the differentiators.
+Goal: close the open items of Phase 12, compositing layers, the differentiators, and foundational safety/stability guards.
 
+- [ ] Enforce `#![forbid(unsafe_code)]` across all 14 non-FFI crates and `#![deny(unsafe_code)]` + `#![deny(clippy::undocumented_unsafe_blocks)]` in `hey-shell` (`os.rs`).
+- [ ] Release-mode geometry and render sanitization: guard `hey-layout`, `hey-draw` and `hey-render-cpu` against `NaN`, `±Infinity`, `0×0` or extreme dimensions, unbalanced clips, and replace remaining `Framebuffer::encode_png` `.expect()` calls with `Result`.
+- [ ] Non-blocking Linux OS appearance/scale queries (`gdbus`, `gsettings` in `hey-shell/src/os.rs`) on a background worker with a strict `<= 100 ms` timeout and cached fallback so a hung D-Bus portal never stalls the UI thread.
+- [ ] Compositing layers (`DrawCmd::PushLayer { opacity, blend }` / `PopLayer`) and 2D affine transforms (`PushTransform`: scale, rotate) in `hey-draw`, with CPU↔GPU golden parity — required so subtree opacity morphing has no internal alpha bleeding.
 - [ ] Layout morph of size, chamfer, colour and opacity (position is done).
-- [ ] Touch drag and fling velocity fed into `Scroller` (moved to 0.4.0).
 - [ ] Multi-channel MSDF glyphs; variable-font axes bound to springs, hover and scroll speed.
 - [ ] RTL: horizontal scroll offsets, glyph mirroring (checkmarks, arrows), control mirroring and text alignment for subtree direction overrides (Differentiator 5).
-- [ ] Pointer drag of dock tabs (Differentiator 9).
-- [ ] Shaping across whitespace and `y_offset` support.
+- [ ] Pointer drag of dock tabs (Differentiator 9; generalized into full widget-to-widget Drag-and-Drop in `0.6.0`).
+- [ ] Shaping across whitespace and `y_offset` / mark-attachment support in `hey-text` (completing full Hebrew niqqud/cantillation and Arabic harakat placement).
+
+Note: Touch drag and fling velocity into `Scroller` moved to `0.4.0`. The API freeze candidate (formerly numbered `0.3.5`) moved to `0.8.0` so that the tablet/touch (`0.4.x`), graphics/charts (`0.5.0`), desktop-integration (`0.6.0`) and reliability/DX (`0.7.0`) tracks can settle Public-tier APIs first.
 
 Acceptance: every listed item has a golden or behaviour test, and the gallery shows each effect.
-
-### 0.3.5: API freeze candidate
-
-Goal: the Public tier is ready to be frozen.
-
-- [ ] Sign-off of the `API_POLICY.md` checklist for `hey-core`, `hey-style`, `hey-layout`, `hey-widgets` and `hey-shell`; deprecate instead of removing from here on.
-- [ ] `cargo-semver-checks` in CI.
-- [ ] Complete docs: rustdoc examples on the main types, cookbook, wiki and site in sync.
-- [ ] A tested MSRV policy in CI.
-- [ ] crates.io: name check and publishing in dependency order (needs owner approval and a token).
-
-Acceptance: semver checks pass in CI and every public crate is published.
 
 ## Tablet and touch track (0.4.x)
 
@@ -192,9 +187,9 @@ Principles:
 - Gestures are recognised by the framework, not by each widget: arena-based recognisers (tap, double tap, long press, pan, fling, pinch, edge swipe) with the thresholds of the design (edge zone 24 px, swipe 80 px or 0.4 px/ms, long press 450 ms, double tap 300 ms, cancel on a 10 px move, feedback within 50 ms).
 - Every touch feature gets a `hey-test` test with a synthetic multi-touch script, and a golden per theme and orientation.
 
-### 0.3.5 prerequisite (before the API freeze)
+### Input forward-compatibility prerequisite (done before 0.4.0)
 
-- [x] Input enums are `#[non_exhaustive]` so touch and pen can be added after the freeze: `UiEvent` already was, `MouseButton` is now. (`Key` is a node identifier, not input; `Modifiers` stays a plain struct, touch adds no modifiers.)
+- [x] Input enums are `#[non_exhaustive]` so touch and pen can be added without breaking callers: `UiEvent` already was, `MouseButton` is now. (`Key` is a node identifier, not input; `Modifiers` stays a plain struct, touch adds no modifiers.)
 
 ### 0.4.0: touch and pen input model
 
@@ -214,6 +209,7 @@ Acceptance: `Harness` scripts reproduce every gesture of the `12-gestures` board
 
 Goal: one UI fits a narrow window, a tablet and a desktop.
 
+- [ ] `hey-layout`: `FlexWrap` (`Wrap`, `WrapReverse`), 2D `Grid` (`Fr`, `Auto`, `Px`, `MinMax`), relative sizing (`Dim::Percent(f32)` and `aspect_ratio`) and per-node measurement caching across frames.
 - [ ] `hey-style`: import `design/tablet/design-system-tokens.json`: density profiles (Pointer 24-34 px rows; Touch 48 px targets, 56 px for primary actions, 8 px gaps, 52 px inputs, 64/72 px list rows) and the status bar, dock and sheet metrics. `hey-style check` covers the tablet tokens too.
 - [ ] Window size classes (Compact below 600, Medium 600-840, Expanded 840-1200, Large above 1200, the design breakpoints) available to views; a view picks a layout per class and the framework rebuilds on a crossing.
 - [ ] Adaptive containers: `NavigationSuite` (bottom bar, rail or sidebar by size class), `TwoPane` (list and detail; one pane with back navigation when compact), `BottomSheet` and `ActionSheet` (drag handle, snap points), `SafeArea` insets (status bar, camera cut-out, on-screen keyboard).
@@ -239,6 +235,7 @@ Acceptance: a form (text, number, date, list with swipe actions) is completed wi
 
 Goal: the pen boards (`13-stylus-notes`, `14-stylus-settings`).
 
+- [ ] `hey-draw`: analytical/instanced `Polyline` / variable-width stroke primitive on CPU and GPU (shared by `InkCanvas` and `hey-charts` without waiting for `vello`).
 - [ ] `InkCanvas`: pressure- and tilt-aware strokes, smoothing, stroke prediction to hide latency, eraser end, lasso with an action menu, undo.
 - [ ] Hover ring (line thickness preview before contact) from the pen hover distance.
 - [ ] Pen settings model: pressure curve, double-tap action, palm rejection, pen battery.
@@ -265,35 +262,79 @@ Goal: run on real tablets.
 
 - [ ] Windows x86 and ARM tablets: touch, pen and the touch keyboard verified by hand on a real device (needs hardware; until then the `Harness` path is the only coverage).
 - [ ] Linux: touch and `text-input-v3` on a Wayland tablet or a touch laptop.
-- [ ] Battery: no redraw when idle (already damage-driven), a lower frame rate for static content, GPU power preference.
+- [ ] Battery: no redraw when idle (already damage-driven), a lower frame rate for static content, and `wgpu::PowerPreference::LowPower` by default (`App::gpu_power` opt-in for `HighPerformance` so hybrid laptops do not wake the discrete GPU for standard 2D apps).
 
 Acceptance: `counter` and `explorer` run on a physical tablet with touch input; a documented support matrix.
 
 Decision (2026-12-06): Android is not part of 1.0. Tablets mean Windows tablets, 2-in-1 devices and Linux touch screens until 1.0; an Android backend (`android-activity`, a `wgpu` Vulkan surface, an IME and insets bridge, an APK build in CI) is listed under After 1.0 and is reconsidered when there is demand. The input model of 0.4.0 is platform-neutral, so adding it later does not change the public API.
 
-and 0.3.5 after that release
+## Graphics, desktop integration and stabilization track (0.5.0 – 1.0.0)
 
-more releases will follow to fix bugs and improve the framework
-more innovative ideas and features will be added in future releases
-more os platform support will be added in future releases
-more examples will be added in future releases
-more tutorials will be added in future releases
-more documentation will be added in future releases
-more tests will be added in future releases
-more performance improvements will be added in future releases
-more accessibility improvements will be added in future releases
-more documentation will be added in future releases
-more language support will be added in future releases
-more font support will be added in future releases
-full hebrew support will be added in future releases
-full arabic support will be added in future releases
+### 0.5.0: high-throughput graphics, fault-tolerant GPU, asset safety and data visualization
 
+Goal: zero-allocation steady-state frames, live GPU recovery, bounded untrusted asset decoding, and design-token charts out of the box.
 
+- [ ] Live GPU fault recovery (`hey-render-gpu` + `hey-shell`): hook `device.on_uncaptured_error` and `set_device_lost_callback` (Windows TDR, eGPU unplug, VRAM OOM) to rebuild pipelines/atlases from `Fonts` and `ImageStore` or hot-fall back to `CpuRenderer` mid-session without losing window or `Model` state.
+- [ ] Disk-backed `wgpu::PipelineCache` in the user cache directory to cut repeat GPU cold-start shader compilation time, plus granular binary-size feature flags (`dialogs`, `clipboard`, `a11y`, `bundled-fonts` in `Docs/BINARY_SIZE.md`).
+- [ ] Zero-allocation hot frame path & CPU SIMD/parallel tiles: reuse `DisplayList`, glyph (`SmallVec`) and GPU instance buffers across frames; vectorize 64×64 tile fill/blending for LLVM AVX2/NEON autovectorization and optional multi-threaded tile rasterization at 4K.
+- [ ] Untrusted decoder `ResourceLimits` & checked arithmetic: cap dimensions, decompressed byte budgets and recursion depth across PNG (`Framebuffer::decode_png`), SVG (`hey-icons`), font/`COLR v1` (`hey-text`) and JSON loaders (`checked_mul`, zero OOM panics on decompression bombs).
+- [ ] Scissored partial tile redraw on the GPU renderer (`hey-render-gpu`): retained render target with CPU↔GPU parity tests (completing the deferred item from `0.3.2` and sharing infrastructure with `0.4.3`).
+- [ ] Atlas and texture memory budgets: multi-page glyph/icon atlases with LRU eviction, plus asynchronous background image decoding and LRU eviction in `ImageStore` and `hey-render-gpu`.
+- [ ] Perceptual OKLCH linear, radial and sweep gradients on `DrawCmd::Rect` (CPU reference and WGSL shader).
+- [ ] `hey-charts` crate implementing `design/tokens/charts.json` and `design/charts/README.md`: KPI sparkline tiles, line/area charts, bar and stacked-bar charts, heatmaps and threshold gauges across all three themes, audited for colour-vision deficiency (ΔE ≥ 8) and contrast (≥ 3:1).
+- [ ] `hey-export` crate: deterministic vector export of `DisplayList` (chamfered shapes, lines, shaped glyph runs, charts) directly to clean SVG and printable PDF.
+- [ ] Viewport-anchored lazy paragraph shaping for multi-megabyte documents in `TextArea` (completing the deferred item from `0.3.2`).
+
+Acceptance: a live system-monitor / telemetry view renders `hey-charts` at 60+ fps with under 20% tile redraw and zero steady-state heap allocations on partial updates, survives a simulated GPU device loss by falling back cleanly, rejects malformed oversized PNG/SVG inputs with typed errors, and exports vector-accurate SVG.
+
+### 0.6.0: desktop integration, rich widgets, secure agent bridge and MVU composition
+
+Goal: large multi-screen desktop applications need no OS workarounds, custom text engines or monolithic `Msg` enums, and external control bridges are hardened by default.
+
+- [ ] Hardened `McpTcpBridge` (`hey-agent`): restrict binding to loopback / local IPC pipes by default, require a per-session capability/bearer token, enforce bounded JSON-RPC frame sizes and read timeouts, handle slow clients without head-of-line blocking, and separate `ReadOnly` (inspect/audit) from `Interactive` (click/type/dispatch) permissions.
+- [ ] Secret memory hygiene & window capture protection: `TextInput::sensitive()` zeroizes its text and undo buffers on drop, masks character readback in `AccessKit`, redacts plain text from `Recording`, `App::time_travel` and `hey-agent`, and pairs with `WindowConfig::content_protected(true)` (OS screen-capture exclusion where supported).
+- [ ] Resilient background tasks (`hey-shell`): isolate panics (`catch_unwind` / channel drop-guards) in `Command::perform` and `Command::stream` so a worker crash reports an error message instead of leaving `TaskState::Loading` stuck forever, plus cooperative `CancellationToken` support on view teardown.
+- [ ] Typed widget-to-widget Drag-and-Drop (`DragSource`, `DropTarget`, ghost preview, edge auto-scroll in `List`, `Table` and `TreeView`, and tearing a `Dock` tab out into a separate native OS window).
+- [ ] `RichText` and styled spans (`font`, `color`, `background`, `underline`, clickable links) in `Label` and `TextArea`, plus a pluggable syntax-highlighting tokenizer trait for code and Markdown views.
+- [ ] Application widgets: `VirtualGrid` (2D virtualized icon/thumbnail grid for `examples/explorer`), `ColorPicker` (OKLCH picker with live APCA contrast badge), `Popover`, `Breadcrumbs`, `Chips` / `TagInput`.
+- [ ] Design-asset completion: compact Haiku HVIF vector icon decoder in `hey-icons` (`design/icons/hvif/`, 134 bundled icons without SVG parse overhead) and themed DPI-aware custom cursors (`design/cursors/`) in `hey-shell`.
+- [ ] Custom frameless window chrome in `hey-shell`: native `Caption` and resize-border hit-test zones (preserving Windows Snap and keyboard window management) plus the magnetic window-link border highlight (`design/motion/window-link`).
+- [ ] Desktop OS shell integration: system tray icon and menu, native OS notifications, rich clipboard (RGBA/PNG images and file URI lists), seamless per-monitor DPI transitions, and window/dock geometry persistence (`WindowState`) safe against unplugged monitors.
+- [ ] Optional UI sound (`design/sounds/`) and haptic hooks (`SoundSink`, `HapticSink`), silenced automatically under OS mute or `reduce_motion`.
+- [ ] MVU scaling ergonomics: `View::map` and `Command::map` for isolated sub-models, plus an optional `Future` executor bridge (`Command::future`) alongside thread-based commands.
+
+Acceptance: `examples/explorer` gains an icon-grid mode, breadcrumbs, drag-and-drop file move and custom chamfered window chrome; unauthenticated or oversized `McpTcpBridge` frames are rejected; panicking or cancelled background tasks settle deterministically in `TestApp`.
+
+### 0.7.0: reliability, security gates, soak testing, terminal widget and developer tooling
+
+Goal: 24/7 soak stability, supply-chain and fuzzing CI gates, production crash diagnostics, vision accessibility gates, and complete crate documentation.
+
+- [ ] Supply-chain & fuzzing gates: add `cargo-deny` and `cargo-audit` to `.github/workflows/ci.yml` (RustSec advisories, `GUIL 1.0` license compatibility, duplicate bans), and expand `fuzz/` targets to cover `McpServer::handle_line`, `UiPatch`, `Theme::from_json`, `Recording`, HVIF icons and `hey-text` shaping/COLR with corpus smoke runs in CI.
+- [ ] 24/7 Soak & Fault-Injection suite in `hey-test`, plus CI tail-latency/allocation gates: 100k-frame headless soak test (window/modal churn, theme switches, resize, virtualized scrolling) asserting `O(1)` arena/state-store/RSS plateau, fault injection for surface loss and extreme viewports, and a custom `GlobalAlloc` test asserting bounded/zero steady-state frame allocations and `p99` frame-time budgets.
+- [ ] `.heybug` Flight Recorder: bounded in-memory ring buffer of recent `UiEvent`s, external `Msg`s and environment metadata, dumped automatically via a panic hook or user report action (`sensitive` inputs redacted), replayable bit-exactly in `hey-test` and convertible into a regression `#[test]`.
+- [ ] Bounded-memory `App::time_travel`: configurable memory/step cap and periodic keyframe snapshots with deterministic `update` replay between keyframes.
+- [ ] Vision accessibility simulator and CI gate: protanopia, deuteranopia, tritanopia and low-acuity filters in the inspector overlay (`Ctrl+Shift+F10`) and `Harness::audit_vision` in `hey-test`.
+- [ ] `hey-term` crate (`Terminal` widget): virtualized GPU/CPU monospace cell grid with ANSI/VT parser, text selection, search and OSC-8 hyperlinks, using `Theme`'s built-in 16-colour ANSI palette and bundled `JetBrains Mono`.
+- [ ] Dedicated `Docs/QA.md` checklist (manual + scripted Windows, Linux Wayland/X11 and macOS matrix), macOS CI build/test job, and full architectural cross-linking across `hey-core`, `hey-layout`, `hey-draw`, `hey-shell` and `hey-test` (zero critical coverage risks in VOS).
+
+Acceptance: 100k-frame soak test finishes with flat memory and zero leaked arena slots; `cargo-deny`, `cargo-audit` and fuzz corpus smoke tests pass in CI; a simulated panic produces a `.heybug` archive that replays bit-exactly and converts to a passing test; `hey-term` renders 10k scrollback lines at 60 fps.
+
+### 0.8.0: API freeze candidate and crates.io publication
+
+Goal: the Public tier (`API_POLICY.md`) is frozen, semver-checked in CI and published on crates.io.
+
+- [ ] Sign-off of the `API_POLICY.md` review checklist across all Public and Backend tier crates; deprecate instead of removing in the Public tier from `0.8.0` onward.
+- [ ] Explicit `rust-version` MSRV policy pinned and tested in CI.
+- [ ] `cargo-semver-checks` enabled in CI against the `0.8.0` baseline.
+- [ ] Complete documentation sync: rustdoc examples on all main types, `COOKBOOK.md`, `GETTING_STARTED.md`, `wiki` and `site`.
+- [ ] crates.io: verify/reserve `hey-*` names and publish workspace crates in dependency order (needs owner approval and a crates.io token).
+
+Acceptance: `cargo-semver-checks` and MSRV gates pass in CI, and every supported library crate is published.
 
 ### 0.9.0 and 1.0.0
 
-- 0.9.0 is the release candidate: fixes and docs only.
-- 1.0.0 follows when the criteria below hold, after two consecutive minor releases without breaking changes in the Public tier.
+- **0.9.0** is the release candidate: bug fixes, manual OS and screen-reader QA closure (`Docs/QA.md`), performance polish and documentation only; zero breaking changes in the Public tier.
+- **1.0.0** follows when the criteria below hold, after two consecutive minor releases (`0.8.0` and `0.9.0`) without breaking changes in the Public tier.
 
 OPEN QUESTION: Is a GitHub-hosted macOS runner enough to list macOS as supported without local hardware for manual QA?
 
@@ -301,16 +342,17 @@ OPEN QUESTION: Should crates.io publishing happen at 0.8.0 as planned, or earlie
 
 ## 1.0 criteria
 
-- The review checklist passes for `hey-core`, `hey-style`, `hey-layout`, `hey-widgets`, `hey-shell`.
-- All items of 0.3.0-0.8.0 done or moved to After 1.0 with a note; platform items done or documented as unsupported (macOS until hardware is available).
-- Two consecutive minor releases without breaking changes in the Public tier.
+- The review checklist in `API_POLICY.md` passes for all Public-tier crates (`hey-core`, `hey-layout`, `hey-style`, `hey-motion`, `hey-i18n`, `hey-widgets`, `hey-shell`, `hey-test`).
+- All items of `0.3.0`–`0.8.0` are done or explicitly moved to After 1.0 with a note; platform items are verified via `Docs/QA.md` or documented as unsupported (macOS manual QA until hardware is available).
+- Two consecutive minor releases (`0.8.0` and `0.9.0`) ship without breaking changes in the Public tier.
 
 ## After 1.0
 
-- Phase 13: `vello` rich vector path, 2.5D transforms, `DrawCmd::CustomPass` for embedded `wgpu` viewports.
-- Phase 16 developer experience: reactive signals, a `ui!{}` macro, live reload of views and shaders, a DevTools studio.
-- Phase 16: `InfiniteCanvas` with 50k+ nodes; wasm with WebGPU, then mobile (Android backend first, see the tablet track).
-- Phase 15: `hey-remote`, a networked `DisplayList`.
-- macOS menu bar, text-scale reader and manual QA once a Mac is available.
+- Phase 13: `vello` / `vello_hybrid` rich compute-vector path, 2.5D spatial transforms, `DrawCmd::CustomPass` for embedded `wgpu` 3D viewports and zero-copy external video sinks.
+- Phase 15: `hey-remote`, networked `DisplayList` delta streaming (WebSocket / WebTransport QUIC) and collaborative multi-cursor overlays.
+- Phase 16 developer experience: reactive signals on top of MVU, ergonomic `ui!{}` macro, live hot-reload of views and WGSL material shaders, and a full DevTools studio (3D exploded layer view, overdraw heatmap, live OKLCH/spring tuner).
+- Phase 16 spatial & universal targets: `InfiniteCanvas` + node-graph with 50k+ nodes; `wasm32` + WebGPU target; mobile backends (Android first, see the `0.4.x` tablet track, then iOS).
+- Sandboxed plugin UI extensions: third-party WASI/IPC plugins emitting validated `UiPatch` trees rendered natively by the host at 120 fps.
+- macOS native menu bar, text-scale reader and manual QA once local Mac hardware is available.
 
 Docking and the devtools inspector, once planned for after 1.0, are already done (see the Differentiators track above).

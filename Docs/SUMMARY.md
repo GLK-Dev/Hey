@@ -10,6 +10,7 @@
 - [Binary size](BINARY_SIZE.md)
 - [Roadmap](ROADMAP.md)
 - [Development plan](DEVELOPMENT_PLAN.md)
+  - [Plan audit report](PLAN_AUDIT_REPORT.md)
 - [Architecture decisions](ADR/README.md)
   - [0001 MVU arena](ADR/0001-mvu-arena.md)
   - [0002 Node id generation](ADR/0002-node-id-generation.md)

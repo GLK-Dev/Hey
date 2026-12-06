@@ -55,21 +55,27 @@
 ```
 hey-ui/
 ├─ crates/
-│  ├─ hey-core/        # Arena, NodeId(gen), Key, Rect/Size/Color, события, Action-шина, без зависимостей от ОС/GPU
-│  ├─ hey-layout/      # Layout (свой простой flex → затем taffy), hit-test
-│  ├─ hey-text/        # шрифты, shaping, перенос строк, метрики, TextEditState (каретка/выделение/undo)
-│  ├─ hey-style/       # Theme, токены, StyleId, WidgetState, анимируемые значения
-│  ├─ hey-widgets/     # Button, Tabs, TextInput, List ... (генерируют DrawCmd)
-│  ├─ hey-draw/        # DrawCmd, DisplayList, trait UiRenderer, clip-stack, общая геометрия
-│  ├─ hey-render-cpu/  # tiny-skia/свой растеризатор + fontdue
-│  ├─ hey-render-gpu/  # wgpu, WGSL, атлас, батчинг
-│  ├─ hey-shell/       # winit-интеграция: окно, цикл, DPI, курсоры, clipboard, IME
-│  └─ hey-test/        # headless-раннер, golden-скриншоты, симуляция ввода
-├─ examples/           # counter, todo, gallery, text_editor
-├─ assets/             # шрифты, иконки
-└─ Docs/
+│  ├─ hey-core/        # Arena, NodeId(gen), Key, Rect/Size/Color (Oklab/OKLCH/HDR), UiEvent, Callback — без ОС/GPU
+│  ├─ hey-draw/        # DrawCmd (Rect/chamfer, Line, Text, Image, Material, Clip), DisplayList, UiRenderer
+│  ├─ hey-layout/      # Layout (Flex Row/Column, Stack, RTL; в 0.4.1 — FlexWrap, Grid), hit-test
+│  ├─ hey-style/       # Theme, токены themes.json, Highlight-эффекты, OKLCH/APCA-аудит, экспорт CSS/Figma
+│  ├─ hey-motion/      # Аналитические пружины Spring, Motion<T>, Decay, rubber_band, Scroller
+│  ├─ hey-text/        # Шрифты, harfrust-shaping, UAX#9 bidi, цветные эмодзи, SDF/Variable Fonts, TextEditState
+│  ├─ hey-i18n/        # Fluent-локализация, псевдолокализация, числа и календарь
+│  ├─ hey-icons/       # SVG-растеризация (resvg), IconCache (в 0.6.0 — компактный декодер HVIF)
+│  ├─ hey-materials/   # Оптические SDF-материалы (Liquid Glass, Crystal, Metal, Neon Edge), GlassPanel
+│  ├─ hey-render-cpu/  # Детерминированный CPU-растеризатор (эталон) + тайловый damage tracking 64 px
+│  ├─ hey-render-gpu/  # wgpu instanced SDF, bitmap/SDF/RGBA-атласы, WGSL-оптика, Rgba16Float HDR
+│  ├─ hey-widgets/     # Виджеты (Button, Tabs, TextInput/Area, List, Table, TreeView, Menu, Dock, Canvas ...)
+│  ├─ hey-shell/       # winit, мульти-окна, async GPU-handover, MVU Runtime/Command, Time-Travel, AccessKit
+│  ├─ hey-test/        # Headless Harness, TestApp, Session Replay, a11y/layout-аудит, golden-скриншоты
+│  ├─ hey-agent/       # SemanticTree, селекторы, встроенный MCP-сервер (stdio/TCP), UiPatch, SelfHealingRunner
+│  └─ (план 0.5–0.7)   # hey-charts (графики charts.json), hey-export (SVG/PDF), hey-term (ANSI-терминал)
+├─ examples/           # counter, todo, gallery, explorer, prototype_monolith
+├─ design/             # Токены, шрифты, иконки (SVG + HVIF), курсоры, графики, звуки, макеты и планшетные доски
+└─ Docs/               # Архитектура, ADR, API_POLICY, ROADMAP, PLAN_AUDIT_REPORT, COOKBOOK
 ```
-Правило зависимостей: `core` ← `layout/style/text/draw` ← `widgets` ← `shell`. `hey-core`, `hey-layout`, `hey-draw`, `hey-widgets` **не зависят** от `winit`, `wgpu`, `tiny-skia`.
+Правило зависимостей: `hey-core` ← `hey-layout / hey-style / hey-motion / hey-text / hey-i18n / hey-draw` ← `hey-icons / hey-materials` ← `hey-widgets` ← `hey-shell`. `hey-core`, `hey-layout`, `hey-draw`, `hey-widgets` **не зависят** от `winit`, `wgpu`, `tiny-skia`. Уровни стабильности зафиксированы в [API_POLICY.md](API_POLICY.md).
 
 ### 3.2 Конвейер кадра
 ```
@@ -109,6 +115,24 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 
 ---
 
+### 3.5 Сквозные инженерные инварианты: Высокая производительность, Стабильная работа и Безопасность
+
+Все существующие и новые крейты развиваются при строгом соблюдении трёх сквозных столпов:
+
+1. **Высокая производительность (FPS, память, батарея, старт):**
+   - **Zero-allocation горячий путь кадра:** переиспользование буферов `DisplayList`, GPU-инстансов и `SmallVec` в `GlyphRun` между кадрами; контроль числа аллокаций в куче через кастомный `GlobalAlloc`-гейт в CI.
+   - **Контроль хвостовой задержки (`p99`) и энергопотребления:** отслеживание не только средних значений, но и `p99` времени кадра; `wgpu::PowerPreference::LowPower` по умолчанию (чтобы не будить дискретную dGPU на гибридных ноутбуках для обычного 2D UI, с явным `App::gpu_power` для тяжёлых сцен); дисковый кэш шейдеров `wgpu::PipelineCache`; векторизованная (AVX2/NEON) и опционально многопоточная отрисовка тайлов 64×64 px на CPU в 4K.
+2. **Стабильная работа (отказоустойчивость 24/7):**
+   - **Живое восстановление после потери GPU (`Device Lost` / TDR / OOM):** перехват `device.on_uncaptured_error` и `set_device_lost_callback` в `hey-render-gpu` с автоматическим пересозданием пайплайнов/атласов из `Fonts` и `ImageStore` либо горячим откатом на `CpuRenderer` посреди сессии без потери окна и `Model`.
+   - **Конечная геометрия и неблокирующие вызовы ОС:** санитизация `NaN` / `±Infinity` / вырожденных вьюпортов `0×0` в релизных сборках `hey-layout`, `hey-draw` и рендереров; строгие тайм-ауты (≤ 100 мс в фоновом потоке) для системных утилит (`gdbus`/`gsettings`); изоляция паник фоновых задач (`catch_unwind` / drop-guard канала) и `CancellationToken` в `Command`, исключающие вечный `TaskState::Loading`; регулярные soak-тесты на 100 000+ кадров (`RSS == const`).
+3. **Безопасность (память, парсеры, агентный мост, цепочка поставок):**
+   - **Компиляторный запрет `unsafe`:** `#![forbid(unsafe_code)]` во всех 14 платформонезависимых и рендер-крейтах; в `hey-shell` — `#![deny(unsafe_code)]` и `#![deny(clippy::undocumented_unsafe_blocks)]` с локализацией FFI в приватном модуле `os`.
+   - **Квоты ресурсов (`ResourceLimits`) против бомб декомпрессии и OOM:** верхние лимиты размеров, байтового бюджета (`checked_mul`) и глубины рекурсии во всех декодерах недоверенных данных (PNG, SVG, HVIF, шрифты/`COLR v1`, JSON тем и реплеев).
+   - **Защищённый MCP-мост и гигиена секретов:** привязка `McpTcpBridge` только к loopback/IPC по умолчанию, сессионный токен авторизации, лимит кадра, тайм-ауты чтения и разделение прав `ReadOnly` / `Interactive`; зануление памяти (`zeroize`) в `TextInput::sensitive()`, исключение посимвольной диктовки паролей, редактирование секретов в реплеях/`.heybug`/Time-Travel и опция защиты окна от захвата экрана `WindowConfig::content_protected(true)`.
+   - **Защита цепочки поставок и фаззинг:** обязательные гейты `cargo-deny` + `cargo-audit` в CI и фаззинг всех входных парсеров (`fuzz/`).
+
+---
+
 ## 4. Дорожная карта по фазам
 
 Оценки — для одного разработчика, ориентировочно (чел.-недели, Н). Итого ≈ 30–38 Н до v1.0.
@@ -131,7 +155,7 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 - [x] Unit-тесты арены (удаление, переиспользование слотов, устаревшие ID).
 
 ### Фаза 2. Draw-слой (`hey-draw`) и CPU-бэкенд эталон (3 Н)
-- [x] `DrawCmd`: `Rect{fill,border,chamfer,shadow}` (срез 45° вместо радиусов, см. 3.4), `Line`, `Text`/`GlyphRun`, `Image`, `ClipPush/Pop`, `Opacity/Layer` (позже).
+- [x] `DrawCmd`: `Rect{fill,border,chamfer,shadow}` (срез 45° вместо радиусов, см. 3.4), `Line`, `Text`/`GlyphRun`, `Image`, `Material`, `ClipPush/Pop`. [ ] `PushLayer { opacity, blend } / PopLayer` и 2D `PushTransform` — запланированы в `0.3.4`.
 - [x] `DisplayList` + clip-stack, валидация парности Push/Pop.
 - [x] `trait UiRenderer { render(&mut self, &DisplayList, Viewport); resize; }`.
 - [x] `CpuRenderer`: скругления, рамки, тени, clip, антиалиасинг по правилам из ADR (рамка центрируется на границе), вывод в `softbuffer`.
@@ -139,51 +163,51 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 - [x] Golden-тесты: набор эталонных кадров (rect, chamfer, border, shadow, clip; text).
 
 ### Фаза 3. Текст (`hey-text`) (3–4 Н)
-- [x] Загрузка шрифтов, fallback-цепочка, кэш метрик.
+- [x] Загрузка шрифтов, fallback-цепочка (включая ленивые системные CJK/символы/эмодзи), кэш метрик.
 - [x] Layout текста: измерение, перенос строк, выравнивание, многострочность, обрезка с «…».
 - [x] Выделить **чистую модель редактирования** `TextEditState` (текст, каретка, выделение, границы слов/графем, undo/redo с коалесингом, clipboard-trait) из прототипа — без зависимостей от UI. Покрыть property-тестами (Unicode, кириллица, эмодзи, комбинируемые символы).
 - [x] Курсор по графемам (`unicode-segmentation`), границы слов (`unicode-segmentation`/UAX#29) вместо самодельных.
-- [x] Spike: `cosmic-text` as a replacement for fontdue (shaping, bidi) — `tests/cosmic_spike.rs`; decision in ADR-8: adopt when complex scripts are needed, migration inside `hey-text` only. [ ] migration — later.
+- [x] Реальный шейпинг через `harfrust` внутри `hey-text` (кернинг, лигатуры, арабская вязь, цветные эмодзи `COLR` v0/v1, `CBDT`, `sbix`; ADR-8). [ ] Шейпинг через пробелы и `y_offset` (полная диакритика иврита/арабского) — `0.3.4`.
 
 ### Фаза 4. Layout и hit-test (`hey-layout`) (3 Н)
-- [x] Контейнеры: `Row`, `Column`, `Stack`, `Spacer`; `gap`, `padding`, `margin`, `align`, `justify`, `flex-grow/shrink`, min/max size.
-- [x] Двухпроходный алгоритм (measure → arrange), кэш по dirty-флагам. (память измерений на проход + dirty-флаг целого дерева; покузловой кэш между кадрами — позже)
+- [x] Контейнеры: `Row`, `Column`, `Stack`, `Spacer`; `gap`, `padding`, `margin`, `align`, `justify`, `flex-grow/shrink`, min/max size, RTL-зеркалирование (`Direction::Rtl`).
+- [x] Двухпроходный алгоритм (measure → arrange), кэш по dirty-флагам дерева. [ ] Поузловой межкадровый кэш измерений — `0.4.1`.
 - [x] Hit-test по дереву с учётом clip и скролла (вместо ручных `HitBox`), z-порядок, popup-слои.
-- [x] Скролл-контейнеры (вертикальный/горизонтальный): сдвиг, кламп, `scroll_by`. [ ] инерция, скроллбар-виджет — позже.
-- [x] Спайк `taffy` (ADR-7): на сценарии Row+gap+grow результаты совпадают с нашими (`tests/taffy_spike.rs`, taffy — только dev-зависимость). Решение: оставляем свой flex; taffy — эталон для сверки, миграция при появлении grid/wrap. Бенчмарк — [ ] позже.
-- [x] Тесты layout (таблица «вход → Rect»).
+- [x] Скролл-контейнеры (вертикальный/горизонтальный): сдвиг, кламп, `scroll_by`, скроллбар с drag ползунка, пружинный плавный скролл (`hey-motion::Scroller`).
+- [x] Спайк `taffy` (ADR-7): на сценарии Row+gap+grow результаты совпадают с нашими (`tests/taffy_spike.rs`, taffy — только dev-зависимость). [ ] `FlexWrap`, 2D `Grid`, `Dim::Percent` и `aspect_ratio` — `0.4.1`.
+- [x] Тесты layout (таблица «вход → Rect») и бенчмарк на 10k узлов (`crates/hey-layout/benches/layout.rs`).
 
 ### Фаза 5. Стили и темы (`hey-style`) (2 Н)
-- [x] `Theme` (hey-style): палитра, фаски, фокус, моушн, шрифты, терминал; встроенные industrial-dark/night-ops/zeta-remastered из `design/tokens/themes.json`, `light()`, `compact()`. Типографические размеры — [ ] позже.
+- [x] `Theme` (`hey-style`): палитра, фаски, фокус, моушн, эффекты `Highlight`, шрифты, терминал; встроенные `industrial-dark`/`night-ops`/`zeta-remastered` из `design/tokens/themes.json`, `light()`, `compact()`, OKLCH-генератор и аудит контраста WCAG/APCA.
 - [x] `WidgetState` (битовые флаги) и `Variant` (Primary/Secondary/Danger), `Theme::button_bg/fg`.
-- [~] Загрузка темы: `Theme::from_json` готова (формат themes.json, вместо RON/TOML); чтение с диска и hot-reload — [ ].
-- [~] `Transition<T>` (f32, Color) + `Easing` (cubic-bezier) готовы; тик-источник для `request_redraw` — [ ].
+- [x] Загрузка темы с диска и горячая перезагрузка (`Theme::from_file`, `App::watch_theme`).
+- [x] `Transition<T>` (`f32`, `Color`) + `Easing` (cubic-bezier, `Steps`) + тик-источник в шелле (`Ui::tick`, `Ui::animating`, `ControlFlow::WaitUntil`).
 
 ### Фаза 6. Виджеты (`hey-widgets`) (5–6 Н)
 Порядок и критерии (каждый — API, состояния, клавиатура, a11y-роль, golden-тест, пример):
 1. [x] Label, Button (`normal→hovered→pressed`, активация Enter/Space).
 2. [x] Panel / WindowFrame (рамка не «съедает» контент: `border_width` входит в padding).
-3. [x] Tabs (слияние активного таба с рамкой панели, навигация ←/→/Home/End, фокус-рамка).
-4. [x] TextInput + TextArea (скролл, drag, двойной клик, Esc)
-5. [~] List (виртуализация, выбор, клавиши, колесо, индикатор — готово; TODO: ScrollView-контейнер, ключи элементов, drag скроллбара)
-6. [x] Checkbox, Radio (RadioGroup), Toggle, Slider (мышь+drag+клавиши), ProgressBar.
-7. [x] Dropdown/ComboBox, Menu/ContextMenu, Tooltip, Modal — через отдельный **overlay-слой** (z-порядок, закрытие по Esc/клику вне).
-8. [x] Реализовать **focus manager** на уровне фреймворка: порядок фокуса строится из дерева (замена ручного `focus_order`), focus trap для модалок.
+3. [x] Tabs (слияние активного таба с рамкой панели, навигация ←/→/Home/End, фокус-рамка, RTL).
+4. [x] TextInput + TextArea (инкрементальный layout абзацев, скролл, drag, двойной клик, Esc, submit).
+5. [x] List (`add_keyed`, ленивая виртуализация `add_lazy`), Scroll-контейнер с drag скроллбара, а также расширенный прикладной набор `0.3.1`: `Table` (`lazy` 100k+ строк), `TreeView` (`cached` + `lazy`), `Splitter`, `NumberInput`, `DatePicker`, `Dock`, `Canvas`.
+6. [x] Checkbox, Radio (RadioGroup с `Roving` tab index), Toggle, Slider (мышь+drag+клавиши), ProgressBar (вкл. indeterminate).
+7. [x] Dropdown/ComboBox, Menu/MenuBar/ContextMenu, CommandPalette, Tooltip, Modal, Toast — через **overlay-слой** (z-порядок, закрытие по Esc/клику вне, polite live-region для статусов).
+8. [x] **Focus manager** на уровне фреймворка: порядок фокуса из дерева, focus trap для модалок, `Roving` для составных виджетов, проверка `KeyboardUnreachable` в `Harness::audit`.
 
-### Фаза 7. Reconcile и API приложения (`hey-shell`, фасад `hey-ui`) (3 Н)
+### Фаза 7. Reconcile и API приложения (`hey-shell`) (3 Н)
 - [x] Диффинг дерева по `Key`: сохранение локального состояния виджетов между пересборками.
-- [x] Публичный API: `App::new(model).update(fn).view(fn).theme(...).run()`; `Command`/`Task` для фоновых задач (каналы → `Msg`), состояния idle/loading/success/error.
-- [x] Интеграция `winit`: [x] `ApplicationHandler` + трансляция ввода в `UiEvent` (мышь, колесо, клавиши, текст, IME, фокус), `ShellApp::event`; осталось: ControlFlow (Wait/WaitUntil), курсоры, мульти-окна (позже), Drag-and-drop файлов, системный clipboard (`arboard`), диалоги файлов (`rfd`).
-- [x] Примеры: `counter`, `todo` (повторяет прототип на новом API), `gallery`.
+- [x] Публичный API: `App::new(model).update(fn).view(fn).theme(...).run()`; `Command` (`perform`, `stream`, `after`), `App::every`, кросс-поточный `MsgSender`. [ ] Композиция подмоделей `View::map` / `Command::map` и `Future`-мост — `0.6.0`.
+- [x] Интеграция `winit`: `ApplicationHandler`, `ControlFlow::Wait`/`WaitUntil`, системные курсоры, мульти-окна (`window_view`, `open_window`/`close_window`), приём файлов `DroppedFile`, системный clipboard (`arboard`), диалоги файлов (`rfd`). [ ] Кастомные курсоры из `design/cursors`, frameless-рамка и трей — `0.6.0`.
+- [x] Примеры: `counter`, `todo`, `gallery`, `explorer`, `multi_window`, `docking`.
 
 ### Фаза 8. GPU-бэкенд (`hey-render-gpu`) (4–5 Н)
-- [x] Окно через wgpu `Surface` в `hey-shell`: lost/outdated/resize, `Fifo`, адаптер по `compatible_surface`, non-sRGB формат, fallback на CPU при ошибке. [x] окклюзия/сворачивание (`WindowEvent::Occluded`, нулевой размер — кадр пропускается) и `present_mode` из конфига (`App::vsync`, `HEY_VSYNC=0|1`; без vsync — Mailbox → Immediate → Fifo).
-- [x] Instanced SDF-пайплайн (rect/chamfer/border/shadow/line), `bytemuck` + проверка размера инстанса (64 B), единый буфер инстансов. [ ] ring-буферы — позже.
-- [x] Атлас глифов (R8 1024², shelf-упаковка, кэш по (шрифт, глиф, размер), сброс страницы при переполнении, `textureLoad` без фильтрации). [ ] LRU-вытеснение, несколько страниц, подпиксельное позиционирование, SDF/MSDF-вариант для масштабирования (опционально).
-- [x] Батчинг по scissor (смежные команды с одним клипом = один draw). [ ] минимизация смен текстур — вместе с атласом.
-- [x] Изображения: `hey-draw::ImageStore` (RGBA, id = индекс), `DrawCmd::Image` на CPU (эталон) и GPU (текстура на изображение, nearest, целочисленная выборка — пиксель-в-пиксель). [x] SVG-иконки: крейт `hey-icons` (`resvg`, `rasterize`/`add_svg` → straight-alpha RGBA в `ImageStore`, опциональный tint). [x] `IconCache`: именованные SVG, кэш (имя, физ. размер, tint) → `ImageId`, перерастеризация при смене масштаба. [x] Виджет `Icon` (`Env::icons: IconHost`, `ShellApp::images()`, шелл перезагружает хранилище в рендерер при смене `Arc`). [ ] Упаковка в один атлас (нужны под-прямоугольники в `DrawCmd::Image`), фильтрация/9-slice.
-- [x] Golden-сравнение GPU↔CPU с допуском: `crates/hey-render-gpu/tests/parity.rs`, фигуры совпадают с точностью ≤ 1/255 на канал. текст и изображения совпадают пиксель-в-пиксель (`parity_text`, `parity_image`).
-- [x] Рантайм-переключение CPU↔GPU: [x] флаг запуска `HEY_RENDERER=cpu|gpu` (по умолчанию GPU с fallback на CPU), [x] горячая клавиша Ctrl+Shift+F12 (пересоздаёт поверхность окна; при сбое GPU остаётся CPU).
+- [x] Окно через wgpu `Surface` в `hey-shell`: быстрый старт на CPU с фоновой инициализацией GPU (`GpuRenderer::new_detached` → `attach_window`, первый кадр ~40 мс), lost/outdated/resize, `Fifo`/Mailbox/Immediate (`HEY_VSYNC`), пропуск при окклюзии/сворачивании.
+- [x] Instanced SDF-пайплайн (rect/chamfer/border/shadow/line), `bytemuck` + проверка размера инстанса (64 B), единый буфер инстансов.
+- [x] Атласы глифов: R8 bitmap, R8 SDF (от 48 px) и RGBA для цветных эмодзи. [ ] Многостраничные атласы с LRU-вытеснением — `0.5.0`; многоканальный MSDF — `0.3.4`.
+- [x] Батчинг по scissor (смежные команды с одним клипом = один draw). [ ] Частичная перерисовка тайлов по scissor на GPU — `0.5.0`.
+- [x] Изображения и иконки: `hey-draw::ImageStore`, `hey-icons` (`resvg`, `IconCache`), виджет `Icon`. [ ] Фоновое декодирование и LRU-бюджет `ImageStore` — `0.5.0`; компактный декодер HVIF — `0.6.0`.
+- [x] Golden-сравнение GPU↔CPU с допуском (`crates/hey-render-gpu/tests/parity.rs` — фигуры ≤ 1/255, оптика ≤ 2/255, текст и изображения пиксель-в-пиксель).
+- [x] Рантайм-переключение CPU↔GPU: `HEY_RENDERER=cpu|gpu` и горячая клавиша Ctrl+Shift+F12.
 
 ### Фаза 9. Доступность, i18n, платформа (3–4 Н)
 - [x] **IME** (`WindowEvent::Ime`): preedit/commit (`UiEvent::Preedit`, подчёркивание в `TextInput`/`TextArea`), позиция окна кандидатов (`ShellApp::ime_cursor_area`). Пропущены как неоправданные: ring-буферы, упаковка атласа, 9-slice (Ф8).
@@ -201,10 +225,10 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 - [~] Цели (измерено на Windows, см. `Docs/ROADMAP.md`; Linux/macOS не измерены): ввод→кадр ≤ 16 мс при 1080p/60 FPS на CPU-бэкенде для типового UI; холостой CPU ≈ 0%; холодный старт < 300 мс.
 - [x] Fuzz/property-тесты текстового редактора и арены. Done: `proptest` suites (`hey-text/tests/edit_props.rs`, `hey-core/tests/arena_props.rs`). `cargo-fuzz` targets in `fuzz/` (`text_edit`, `arena`).
 - [x] Симуляция ввода в `hey-test` (сценарии «клик → ввод → undo → скриншот»): `Harness` (click/type/key/undo/redo/screenshot с golden PNG).
-- [~] `cargo doc`, гайд «Начало работы», Cookbook, API-ревью, semver-политика, CHANGELOG. Done: `cargo doc` без предупреждений, `Docs/GETTING_STARTED.md`, `Docs/COOKBOOK.md`, `Docs/API_POLICY.md` (semver + чеклист), `CHANGELOG.md`. Deferred: фактический API-ревью по чеклисту (`#[non_exhaustive]`, типизированные ошибки, docs на всех pub-элементах).
-- [~] Лицензия, публикация на crates.io (`0.1` → `0.x` → `1.0`). Done: `LICENSE.md` (GUIL 1.0, non-commercial; was MIT), package metadata (description, repository, keywords), path deps with versions, assets embedded inside crates (`hey-text/assets` font, `hey-style/assets/themes.json`, sync tests vs `design/`), `cargo package -p hey-core` verified. Deferred: actual `cargo publish` in dependency order (needs owner approval), API review before 0.2.
+- [x] `cargo doc` с гейтом `-D warnings` во всех 15 крейтах, `Docs/GETTING_STARTED.md`, `Docs/COOKBOOK.md`, `Docs/API_POLICY.md` (три уровня стабильности + чеклист), `CHANGELOG.md`, `cargo package` dry-run и perf-гейт в CI. [ ] Финальный API-замораживающий аудит и `cargo-semver-checks` — `0.8.0`.
+- [~] Лицензия, публикация на crates.io (`0.8.0` → `0.9.0` → `1.0.0`). Done: `LICENSE.md` (GUIL 1.0, non-commercial), package metadata, встроенные ассеты и sync-тесты с `design/`, релизный workflow `.github/workflows/release.yml`. Deferred to `0.8.0`: проверка имён и `cargo publish` в порядке зависимостей (нужно подтверждение владельца и токен).
 
-Release plan after 0.2.1 (0.3.0 to 1.0, with goals and acceptance criteria): `Docs/ROADMAP.md`.
+Детальный план релизов `0.3.0` → `1.0.0` и после `1.0`: [ROADMAP.md](ROADMAP.md); полный аудит пробелов от `2026-12-06`: [PLAN_AUDIT_REPORT.md](PLAN_AUDIT_REPORT.md).
 
 ### Инновационная программа (после v1.0): «фреймворк, которого нет ни у кого»
 
@@ -250,25 +274,24 @@ Release plan after 0.2.1 (0.3.0 to 1.0, with goals and acceptance criteria): `Do
   - Инерционный скролл с физическим трением и опциональными резиновыми границами.
   - Status: done (`Spring`, `Motion<T>`, `Decay`, `rubber_band`, `Scroller`; `Ui::set_smooth_scroll`). The shell does not feed touch drags or fling velocity into `Scroller` yet.
 - [~] **Shared-Element / Layout Morphing поверх MVU-арены:**
-  - Автоматический плавный морфинг `Rect`, фаски `chamfer`, цвета и прозрачности при перемещении узла между контейнерами по общему `Key` в `Reconcile`.
+  - Автоматический плавный морфинг `Rect`, фаски `chamfer`, цвета и прозрачности при перемещении узла между контейнерами по общему `Key` в `Reconcile` (совместно с `PushLayer` / `PushTransform` в `hey-draw`).
   - Status: position done (`View::morph`, also across parents); size, chamfer, colour and opacity are open.
-  - Planned: 0.7.0 (see `Docs/ROADMAP.md`).
+  - Planned: `0.3.4` (см. [ROADMAP.md](ROADMAP.md)).
 - [~] **MSDF/SDF-глифы и вариативные шрифты (Variable Fonts) на GPU:**
   - Многоканальные SDF-глифы для бесконечного зума и плавных анимаций масштаба/поворота текста без перерастеризации атласа.
   - Поддержка осей вариативных шрифтов (`wght`, `wdth`, `opsz`, `slnt`) с привязкой к пружинной физике, ховеру, скорости скролла и ширине контейнера.
   - Status: single-channel SDF glyphs (`Fonts::sdf`, GPU SDF text from 48 px, `GpuRenderer::set_sdf_text`) and variable-font instances (`Fonts::axes`, `Fonts::add_instance`) done; multi-channel MSDF and binding axes to springs/hover/scroll are open.
-  - Planned: 0.7.0 (see `Docs/ROADMAP.md`).
+  - Planned: `0.3.4` (см. [ROADMAP.md](ROADMAP.md)).
 
 ### Фаза 13. Гибридный рендер-стек: SDF + Compute Vector + 2.5D/3D и Tile Damage Tracking
 *Цель: один `DisplayList` обслуживает и лёгкие UI-виджеты, и сложнейшую векторную/3D-графику на 120–240 FPS.*
 
-- [ ] **Трёхуровневый рендер-пайплайн за единым `UiRenderer`:**
-  - *Fast Path:* текущий instanced SDF-пайплайн для стандартных UI-примитивов (минимум draw calls).
-  - *Rich Vector Path:* опциональный бэкенд/слой на базе `vello` / `vello_hybrid` (GPU compute shaders) для произвольных кривых Безье, сложных SVG, графиков и CAD-элементов.
-  - *2.5D/3D Spatial & Custom Viewport Layer:* перспективные 2.5D-трансформации карточек (tilt, глубина, z-тени) и `DrawCmd::CustomPass` / `Scene3D` для бесшовного встраивания пользовательских `wgpu`-вьюпортов (3D-сцены, графики на миллионы точек, видео) с общим клиппингом и оверлеями.
-- [ ] **Tile-based Dirty-Rect & Damage Tracking:**
-  - Разбиение кадра на тайлы с кэшированием неизменившихся участков и частичным рендером/композитингом (радикальная экономия CPU/GPU и батареи на 4K/HiDPI).
-  - Planned: 0.5.0 (see `Docs/ROADMAP.md`); the three-tier pipeline above comes after 1.0.
+- [ ] **Трёхуровневый рендер-пайплайн за единым `UiRenderer` (после `1.0`, но с лёгким `Polyline` уже в `0.4.3`):**
+  - *Fast Path:* текущий instanced SDF-пайплайн для стандартных UI-примитивов + аналитическая/instanced ломаная `Polyline` (`0.4.3`).
+  - *Rich Vector Path (After 1.0):* опциональный бэкенд/слой на базе `vello` / `vello_hybrid` (GPU compute shaders) для произвольных кривых Безье, сложных SVG и CAD-элементов.
+  - *2.5D/3D Spatial & Custom Viewport Layer (After 1.0):* перспективные 2.5D-трансформации карточек и `DrawCmd::CustomPass` / `Scene3D` + видео-синк для бесшовного встраивания пользовательских `wgpu`-вьюпортов с общим клиппингом и оверлеями.
+- [~] **Tile-based Dirty-Rect & Damage Tracking:**
+  - На CPU (`hey-render-cpu`, тайлы 64 px) реализовано в `0.3.2` с побайтовым совпадением с полным кадром; scissored partial redraw на GPU запланирован в `0.5.0` (см. [ROADMAP.md](ROADMAP.md)).
 
 ### Фаза 14. AI-Native & Agent-First UI (`hey-agent`)
 *Цель: первое нативное Rust-семейство приложений, которое AI-агенты понимают и контролируют нативно, без хрупкого парсинга скриншотов.*
@@ -328,6 +351,23 @@ Release plan after 0.2.1 (0.3.0 to 1.0, with goals and acceptance criteria): `Do
 
 ---
 
+### Предрелизные фазы экосистемы и стабилизации до v1.0 (Ф17–Ф26, сопоставление с `ROADMAP.md`)
+
+Чтобы связать архитектурные фазы с конкретными минорными релизами на пути к `1.0` (подробные чек-листы — в [ROADMAP.md](ROADMAP.md) и [PLAN_AUDIT_REPORT.md](PLAN_AUDIT_REPORT.md)):
+
+- **Ф17 (`0.3.0`, выпущен):** Linux XDG/GNOME запросы доступности, метрика `first_frame`, гейты `cargo doc` / `cargo package` и автоматический релиз по тегам `v*`.
+- **Ф18 (`0.3.1`, в `main`):** десктоп-виджеты для сложных приложений (`Table`, `TreeView`, `MenuBar`, `CommandPalette`, `Splitter`, `NumberInput`, `DatePicker`) и `examples/explorer`.
+- **Ф19 (`0.3.2`, в `main`):** виртуализация 100k+ элементов, CPU tile damage tracking (64 px), инкрементальный layout абзацев в `TextArea`, perf-бюджет в CI.
+- **Ф20 (`0.3.3`, в `main` кроме ручного QA дикторов):** `Roving` tab index, аудит `KeyboardUnreachable`, polite live-regions (`Role::Status`), системный масштаб текста ОС.
+- **Ф21 (`0.3.4`):** `#![forbid(unsafe_code)]`, релизная санитизация геометрии (`NaN`/`±Inf`), неблокирующие запросы ОС с тайм-аутом, слои `PushLayer` / `PushTransform` в `hey-draw`, полный layout-морфинг, многоканальный MSDF, RTL-полировка, перетаскивание вкладок `Dock`, диакритика и `y_offset` в `hey-text`.
+- **Ф22 (`0.4.0 – 0.4.5`):** планшетный и стилус-трек (`PointerEvent`, арена жестов, `FlexWrap` + `Grid` + `Percent` в `hey-layout`, классы размеров окна, `OnScreenKeyboard`, `Polyline` + `InkCanvas`, `LowPower` GPU по умолчанию).
+- **Ф23 (`0.5.0`):** высокая производительность, отказоустойчивость GPU и данные — горячее восстановление после `Device Lost`, дисковый `PipelineCache`, zero-alloc кадр, SIMD/многопоточные тайлы CPU, квоты декодеров `ResourceLimits`, GPU scissored tile damage, LRU-атласы и фоновый `ImageStore`, OKLCH-градиенты, крейт графиков **`hey-charts`** и векторный экспорт **`hey-export`** (SVG/PDF).
+- **Ф24 (`0.6.0`):** безопасная десктоп-интеграция и масштабирование MVU — закалка `McpTcpBridge` (токен, лимиты, роли), `TextInput::sensitive()` + `zeroize` + `content_protected`, изоляция паник и `CancellationToken` в `Command`, типизированный внутренний Drag-and-Drop, `RichText`, `VirtualGrid`, `ColorPicker`, декодер `HVIF` и курсоры, frameless-окна, System Tray, уведомления ОС, `View::map` / `Command::map` и `Command::future`.
+- **Ф25 (`0.7.0`):** верификация надёжности, безопасности и DX — гейты `cargo-deny` / `cargo-audit`, расширенный фаззинг всех парсеров, soak-тест на 100k кадров + `p99`/alloc-гейт, «чёрный ящик» багов `.heybug`, лимит памяти `App::time_travel`, симуляция дальтонизма `Harness::audit_vision`, крейт терминала **`hey-term`**, матрица `Docs/QA.md`, macOS в CI.
+- **Ф26 (`0.8.0` → `0.9.0` → `1.0.0`):** **API Freeze Candidate** (`0.8.0`), фиксация MSRV, `cargo-semver-checks`, публикация на `crates.io`, RC-стабилизация (`0.9.0`) и выпуск **`1.0.0`**.
+
+---
+
 ## 5. Рефакторинг прототипа: карта миграции
 
 | Кусок монолита | Куда переезжает |
@@ -353,12 +393,13 @@ Release plan after 0.2.1 (0.3.0 to 1.0, with goals and acceptance criteria): `Do
 
 | Уровень | Что проверяем | Инструмент |
 |---|---|---|
-| Unit | арена, геометрия, TextEditState, layout-таблицы | `cargo test` |
-| Property/Fuzz | Unicode-редактирование, undo/redo-инварианты (`undo∘redo = id`), арена | `proptest`, `cargo-fuzz` |
-| Golden | пиксельные эталоны CPU; GPU↔CPU с допуском | `hey-test`, `image` |
-| Интеграция | сценарии ввода на headless-раннере | `hey-test` |
-| Perf | бенчмарки кадров/layout | `criterion` |
-| Ручные | HiDPI 100/125/150/200%, 2 монитора, dark/light, кириллица, IME | чек-лист в `Docs/QA.md` |
+| Unit | арена, геометрия (вкл. `NaN`/`±Inf`), `TextEditState`, layout-таблицы, `ResourceLimits` | `cargo test` |
+| Property/Fuzz | Unicode-редактирование, арена, MCP JSON-RPC, `UiPatch`, `Theme`, `Recording`, `HVIF`, `COLR` | `proptest`, `cargo-fuzz` |
+| Golden | пиксельные эталоны CPU; GPU↔CPU с допуском; симуляция дальтонизма | `hey-test`, `png` |
+| Интеграция и Soak | сценарии ввода, fault-injection потери GPU, 100k-кадровый soak-тест (`RSS == const`) | `hey-test` (`Harness`, `TestApp`) |
+| Perf & Alloc | среднее и `p99` время кадра/layout, счётчик кучных аллокаций на кадр, размер бинарника | `criterion`, `GlobalAlloc` гейт |
+| Security & Supply Chain | запрет `unsafe`, уязвимости зависимостей, совместимость лицензий с `GUIL 1.0`, редактирование секретов | `forbid(unsafe_code)`, `cargo-deny`, `cargo-audit` |
+| Ручные | HiDPI 100/125/150/200%, 2 монитора, dark/light, кириллица, IME, экранные дикторы | чек-лист в `Docs/QA.md` |
 
 Золотое правило: изменения рендера без обновления эталонов не мержатся; изменения эталонов требуют ревью.
 
@@ -369,13 +410,16 @@ Release plan after 0.2.1 (0.3.0 to 1.0, with goals and acceptance criteria): `Do
 | Риск | Вероятность | Мера |
 |---|---|---|
 | Расхождение CPU/GPU в антиалиасинге | высокая | Единые правила в ADR, golden-тесты с допуском, CPU как эталон |
-| Текст: shaping/bidi/IME сложнее ожиданий | высокая | Ранний спайк `cosmic-text`, текстовый layout изолирован в `hey-text` |
+| Текст: shaping/bidi/IME сложнее ожиданий | высокая | Изолированный layout в `hey-text`, `harfrust`, property/fuzz-тесты и матрица RTL |
 | Дрейф API `wgpu`/`winit` | средняя | Пин версий, обновление раз в квартал отдельной задачей |
 | Переусложнение (scope creep) | высокая | Вертикальные срезы, обязательный демо-пример на каждую фазу, не-цели из §2 |
 | Borrow-checker в коллбэках | средняя | `Msg`-очередь вместо замыканий с захватом `&mut`, арена с ID |
-| Surface lost / ресайз / сворачивание на GPU | средняя | Централизованный recreate-путь, тесты ресайза, fallback на CPU |
-| Производительность при больших списках | средняя | Виртуализация списка, dirty-tracking layout, батчинг |
-| Один разработчик — bus factor | средняя | ADR, документация, CI с первого дня |
+| Потеря GPU (`Device Lost` / TDR / OOM) на лету | средняя | Коллбэки `on_uncaptured_error` / `device_lost`, пересборка атласов или горячий откат на `CpuRenderer` |
+| Бомбы декомпрессии и вредоносные входы (PNG/SVG/MCP) | средняя | Строгие `ResourceLimits` + `checked_mul`, токен/лимиты в `McpTcpBridge`, регулярный `cargo-fuzz` |
+| Фризы UI из-за внешних процессов ОС или паники воркеров | средняя | Фоновые тайм-ауты ≤ 100 мс для утилит ОС, изоляция паник и `CancellationToken` в `Command` |
+| Микрофризы GC/аллокатора и перерасход батареи ноутбука | средняя | Zero-alloc горячий цикл кадра, контроль `p99`, `PowerPreference::LowPower` по умолчанию |
+| Производительность при больших списках и ассетах | средняя | Виртуализация 100k+ строк, тайловый damage tracking, LRU-бюджеты атласов и `ImageStore` |
+| Один разработчик — bus factor | средняя | ADR, `PLAN_AUDIT_REPORT.md`, автоматические гейты CI и VOS-память проекта |
 
 ---
 
@@ -394,35 +438,41 @@ Release plan after 0.2.1 (0.3.0 to 1.0, with goals and acceptance criteria): `Do
 | **M8** (Ф12) | пружинная физика, MSDF, variable fonts | прерываемые анимации, layout-морфинг по `Key`, бесконечный зум текста |
 | **M9** (Ф13) | гибридный рендер + tile damage | Vello-слой и 3D-вьюпорт внутри `DisplayList`, экономия >50% пикселей при частичном обновлении |
 | **M10** (Ф14) | AI-Native (`hey-agent` + MCP) | внешний AI-агент проходит сквозной сценарий в приложении через встроенный MCP без скриншотов |
-| **M11** (Ф15) | сетевой `DisplayList` (`hey-remote`) | headless-сервер рендерится в удалённом клиенте на 4K/60+ FPS при трафике дельт в килобайты |
-| **M12** (Ф16) | `InfiniteCanvas`, DevTools, WASM | 50k+ узлов на бесконечном холсте, live-reload шейдеров, веб-демо на WebGPU |
-| **M13** (Ф17) | Linux QA, native queries, release workflow | Ubuntu QA checklist passes; v0.3.0 published by the tag workflow |
-| **M14** (Ф18) | `Table`, `TreeView`, menus, command palette | `examples/explorer` built only from library widgets, clean audit |
-| **M15** (Ф19) | virtualization, tile damage, perf budget in CI | 100k-row table at 16 ms or less on CPU at 1080p; partial updates repaint under 50% of pixels |
-| **M16** (Ф20) | roving tab index, screen reader QA | NVDA session completes `examples/explorer` |
-| **M17** (Ф21) | morph, MSDF, RTL and dock polish | every item covered by a test and shown in `gallery` |
-**| **M18** (Ф22) | API freeze candidate, crates.io | `cargo-semver-checks` green, crates published |
-**| **LastM** (1.0) | stable Public tier | two minor releases without breaking changes |
+| **M11** (Ф15, After 1.0) | сетевой `DisplayList` (`hey-remote`) | headless-сервер рендерится в удалённом клиенте на 4K/60+ FPS при трафике дельт в килобайты |
+| **M12** (Ф16, After 1.0) | `InfiniteCanvas`, DevTools, WASM, плагины `UiPatch` | 50k+ узлов на бесконечном холсте, live-reload шейдеров, веб-демо на WebGPU |
+| **M13** (Ф17, `0.3.0`) | Linux native queries, `first_frame`, release workflow | v0.3.0 опубликован через tag-workflow; базовый скриптовый QA на Windows пройден |
+| **M14** (Ф18, `0.3.1`) | `Table`, `TreeView`, меню, `CommandPalette`, `DatePicker` | `examples/explorer` собран только из библиотечных виджетов и проходит `Harness::audit` |
+| **M15** (Ф19, `0.3.2`) | виртуализация, CPU tile damage, perf-бюджет в CI | таблица 100k строк ≤ 16 мс на CPU в 1080p (~3.9 мс); частичное обновление перерисовывает < 50% пикселей |
+| **M16** (Ф20, `0.3.3`) | `Roving` tab index, `KeyboardUnreachable`, live-regions | каждый контрол достижим с клавиатуры по аудиту CI; NVDA озвучивает основные сценарии `explorer` |
+| **M17** (Ф21, `0.3.4`) | `forbid(unsafe_code)`, санитизация, `PushLayer`, морфинг, MSDF | 0 неподтверждённых `unsafe`/`.expect()`, каждый эффект покрыт тестом и показан в `gallery` |
+| **M18** (Ф22, `0.4.0–0.4.5`) | тач, перо `InkCanvas`, `FlexWrap`/`Grid`, `LowPower` GPU | `explorer` и `tablet-demo` чисты по `audit` во всех классах размеров и режимах ввода |
+| **M19** (Ф23, `0.5.0`) | GPU recovery, zero-alloc, `ResourceLimits`, `hey-charts` | дашборд 60+ FPS (0 кучных аллокаций на частичном кадре), выживание при `Device Lost`, отказ на PNG-бомбах |
+| **M20** (Ф24, `0.6.0`) | защищённый MCP, `sensitive`/`zeroize`, DnD, `RichText`, HVIF | `explorer` с плитками и DnD; неавторизованный MCP отклоняется; паника воркера не вешает UI |
+| **M21** (Ф25, `0.7.0`) | `cargo-deny`, фаззинг, 100k soak-тест, `.heybug`, `hey-term` | 100k кадров без роста RSS, зелёные гейты безопасности CI, дамп `.heybug` генерирует тест |
+| **M22** (Ф26, `0.8.0`) | **API Freeze Candidate**, MSRV, `crates.io` | `cargo-semver-checks` и MSRV зелёные в CI; крейты опубликованы в порядке зависимостей |
+| **M23** (`0.9.0`) | Release Candidate (фиксация багов и ручной QA) | закрыт чек-лист `Docs/QA.md`, 0 ломающих изменений в Public-слое |
+| **M24** (`1.0.0`) | стабильный Public-слой | два минорных релиза подряд (`0.8.0`, `0.9.0`) без ломающих изменений |
 
 ---
 
-## 9. Next steps (0.3.0)
+## 9. Ближайшие шаги (актуально на 2026-12-06)
 
-Full scope and acceptance: `Docs/ROADMAP.md`, "Release plan after 0.2.1".
+Полный объём релизов и критерии приёмки: [ROADMAP.md](ROADMAP.md); отчёт ревизии плана: [PLAN_AUDIT_REPORT.md](PLAN_AUDIT_REPORT.md).
 
-1. Ubuntu manual QA (GNOME Wayland and X11): file dialogs, drag and drop, clipboard, multi-window, ibus IME, `auto_theme`; record results in `Docs/ROADMAP.md`.
-2. Windows manual QA: dark title bar on a light OS theme, Ctrl+Shift+F12, minimize/restore, `HEY_VSYNC=0`, IME, Narrator/NVDA smoke test.
-3. Linux high contrast and reduced motion from the XDG portal (`org.freedesktop.appearance`) and GNOME `enable-animations`.
-4. First-frame marker in `Runtime::stats`; Linux cold start and idle numbers.
-5. CI: `cargo doc` warnings gate and `cargo package` dry run; a release workflow on `v*` tags with notes from `CHANGELOG.md`.
-6. Document macOS as unsupported until hardware is available; cut v0.3.0 through the workflow.
+1. **Завершить ручной QA `0.3.0–0.3.3`:** сессии с экранными дикторами (NVDA/Narrator на Windows, Orca на Linux), ввод через системный IME, переключение системной темы на лету и проверка Wayland/X11 файловых диалогов и DnD.
+2. **Выполнить релиз `0.3.4` (Ф21):** включить `#![forbid(unsafe_code)]`, санитизацию не-конечной геометрии и тайм-ауты системных запросов Linux; добавить `PushLayer` и `PushTransform` в `hey-draw`, довести layout-морфинг, многоканальный MSDF, RTL и `y_offset`.
+3. **Реализовать планшетный и адаптивный трек `0.4.0–0.4.5` (Ф22):** расширить `hey-layout` (`FlexWrap`, `Grid`, `Percent`), внедрить `PointerEvent`, арену жестов, классы размеров окна, `OnScreenKeyboard`, `Polyline`, `InkCanvas` и `LowPower` GPU по умолчанию.
+4. **Пройти трек производительности, безопасности и экосистемы `0.5.0–0.7.0` (Ф23–Ф25):** восстановление после `Device Lost`, `PipelineCache`, zero-alloc кадр, `ResourceLimits` декодеров, GPU tile damage, `hey-charts`, `hey-export`, защита `McpTcpBridge`, `sensitive` + `zeroize`, изоляция сбоев `Command`, внутренний DnD, `RichText`, HVIF, `cargo-deny`/`cargo-fuzz`, 100k soak-тест, `.heybug`, `hey-term` и `Docs/QA.md`.
+5. **Заморозить API в `0.8.0` и выпустить `1.0.0` (Ф26):** финальное ревью по [API_POLICY.md](API_POLICY.md), `cargo-semver-checks`, фиксация MSRV и публикация на `crates.io`.
 
 ---
 
 ## 10. Definition of Done (для любой задачи)
-- Код соответствует `cargo fmt` и `clippy -D warnings`; без `unwrap()/expect()` в библиотечных крейтах (допустимо в тестах).
-- Есть тесты (unit и, где применимо, golden).
+- Код соответствует `cargo fmt` и `clippy -D warnings`; `#![forbid(unsafe_code)]` соблюдается (в `hey-shell` каждый FFI-вызов документирован `// SAFETY:`); без `unwrap()/expect()` в библиотечных крейтах.
+- Все внешние входы и декодеры проверяют `ResourceLimits` (`checked_mul`) и деградируют с типизированным `Result`, не вызывая OOM или панику на `NaN`/`±Inf`.
+- Чувствительные поля (`sensitive`) не попадают открытым текстом в логи, записи реплеев, снапшоты Time-Travel и дерево агента.
+- Горячий цикл кадра не деградирует по бюджету времени (`p99`) и числу кучных аллокаций.
+- Есть тесты (unit, при работе с парсерами — property/fuzz, при работе с рендером — golden и проверка CPU↔GPU при 100% и ≥150% DPI).
 - Публичный API задокументирован (`///` + пример).
-- Поведение проверено на CPU и GPU бэкендах, при 100% и ≥150% DPI.
-- Нет «тихих» ошибок: любое асинхронное действие имеет состояния idle/loading/success/error.
+- Нет «тихих» ошибок и вечных зависаний: любое фоновое действие имеет тайм-аут/отмену и состояния idle/loading/success/error.
 - Заявления «собирается/проходит тесты» делаются только после реального запуска `cargo check` / `cargo test`.
