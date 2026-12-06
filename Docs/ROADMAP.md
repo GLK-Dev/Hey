@@ -139,9 +139,11 @@ Goal: large data stays inside the frame budget.
 - [x] Virtualized `Table`: `Table::lazy(columns, count, revision, row_fn)` reads only the visible rows and never hashes the data (painting was already limited to the visible rows).
 - [x] Virtualized `List`: `List::add_lazy` reads only the visible rows.
 - [ ] Virtualized `TreeView` (needs a lazy children source, not just a row count).
-- [ ] Tile damage tracking (the tile item of Phase 13 in `DEVELOPMENT_PLAN.md`): dirty tiles on the CPU, scissored redraw on the GPU.
-- [ ] Incremental line layout in `TextArea` for 1 MB documents.
-- [ ] A performance budget in CI: criterion thresholds (warn at +10%, fail at +25%) and a binary size report.
+- [x] Tile damage tracking on the CPU (`hey-render-cpu`, 64 px tiles): a tile whose command sequence is unchanged keeps its pixels, the others are redrawn, pixel-identical to a full redraw. Frames with a `Material` are drawn in full (it samples the backdrop). `CpuRenderer::tile_stats()` reports the redrawn tiles.
+- [ ] Scissored partial redraw on the GPU renderer (needs a retained target and parity tests against the CPU on a real adapter).
+- [x] Incremental line layout in `TextArea`: paragraph-level layout cache; an edit relays out only the changed paragraphs.
+- [ ] `TextArea`: the first layout of a 1 MB document still shapes every paragraph; lay out only the paragraphs near the viewport and estimate the rest.
+- [x] A performance budget in CI (`perf` job, pull requests only): the base and the PR are benchmarked on the same runner, `.github/scripts/perf_compare.py` warns at +10% and fails at +25%, and the `counter` binary size goes to the job summary (warning above 8 MB). The GPU benchmark is not run in CI (no adapter).
 
 Acceptance: a 100k-row table renders at 16 ms per frame or less on the CPU backend at 1080p, and a partial update repaints less than half of the pixels.
 

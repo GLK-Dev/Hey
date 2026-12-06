@@ -127,3 +127,32 @@ fn input_scrolls_with_clip() {
     assert!(list.cmds().iter().any(|c| matches!(c, DrawCmd::ClipPush(_))));
     let _ = i;
 }
+
+#[test]
+fn area_edits_in_a_large_document_relayout_one_paragraph() {
+    use std::time::Instant;
+    let (mut ui, sink) = ui();
+    let root = ui.root();
+    // 1000 paragraphs: enough for the first layout to dwarf one edit, small enough for a debug build.
+    let text: String = (0..1_000).map(|i| format!("Line {i:05} of a very large document with some words\n")).collect();
+    let a = TextArea::add(&mut ui, root, &text, 400.0, 6, Callback::new(|s| s));
+    let vp = Size::new(500.0, 300.0);
+    let t0 = Instant::now();
+    ui.paint(vp);
+    let first = t0.elapsed();
+
+    // Focus, put the caret at the start and type a character: only one paragraph is laid out again.
+    let r = ui.tree.rect(a);
+    let p = Point::new(r.x + 20.0, r.y + 10.0);
+    down(&mut ui, p);
+    up(&mut ui, p);
+    ui.event(&UiEvent::Text("X".into()));
+    let t1 = Instant::now();
+    let list = ui.paint(vp);
+    let after_edit = t1.elapsed();
+    let _ = sink.drain();
+    let texts = list.cmds().iter().filter(|c| matches!(c, DrawCmd::Text(_))).count();
+    assert!(texts > 0 && texts <= 10, "only visible lines are drawn: {texts}");
+    eprintln!("first layout {first:?}, paint after an edit {after_edit:?}");
+    assert!(after_edit * 10 < first, "an edit must not lay out the whole document again: {first:?} vs {after_edit:?}");
+}

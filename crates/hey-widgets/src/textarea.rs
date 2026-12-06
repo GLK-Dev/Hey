@@ -9,58 +9,128 @@ use hey_draw::{Border, DisplayList, DrawCmd};
 use hey_layout::Style;
 use hey_style::WidgetState;
 use hey_text::{layout, Layout, TextEditState};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Text layout with a table of line starts (byte offsets).
+/// One paragraph (the text between line feeds) laid out on its own; glyph bytes are relative to the paragraph.
+struct Para {
+    /// Byte offset of the paragraph in the text.
+    start: usize,
+    len: usize,
+    /// Index of its first line among all lines of the text.
+    first_line: usize,
+    l: Rc<Layout>,
+}
+
+impl Para {
+    /// Start of a line in the paragraph (relative byte): its first glyph, or the paragraph start when empty.
+    fn line_start(&self, i: usize) -> usize {
+        self.l.lines[i].glyphs.first().map_or(0, |g| g.byte)
+    }
+}
+
+/// Laid-out paragraphs kept between calls. After an edit only the paragraphs that changed are laid out
+/// again: the unchanged ones before and after the edit are found by comparing text.
+#[derive(Default)]
+struct ParaCache {
+    /// Wrap width and font size the layouts were made for.
+    key: (u32, u32),
+    paras: Vec<(String, Rc<Layout>)>,
+}
+
+/// The text laid out paragraph by paragraph. Lines are numbered across the whole text.
 struct Geo {
-    l: Layout,
-    starts: Vec<usize>,
+    paras: Vec<Para>,
+    n_lines: usize,
     lh: f32,
 }
 
 impl Geo {
-    fn new(env: &Env, text: &str, inner_w: f32) -> Geo {
-        let l = layout(&env.fonts, text, &text_style(env, Some(inner_w), true));
-        let mut para_starts = vec![0usize];
-        para_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-        let para_of = |b: usize| para_starts.partition_point(|&s| s <= b) - 1;
-        let mut starts = Vec::with_capacity(l.lines.len());
-        let mut last: Option<usize> = None;
-        for line in &l.lines {
-            let (para, start) = match line.glyphs.first() {
-                Some(g) => (para_of(g.byte), g.byte),
-                None => {
-                    let p = last.map_or(0, |p| p + 1).min(para_starts.len() - 1);
-                    (p, para_starts[p])
-                }
-            };
-            last = Some(para);
-            starts.push(start);
+    fn new(env: &Env, text: &str, inner_w: f32, cache: &RefCell<ParaCache>) -> Geo {
+        let mut c = cache.borrow_mut();
+        let key = (inner_w.to_bits(), env.font_px.to_bits());
+        if c.key != key {
+            c.paras.clear();
+            c.key = key;
         }
-        let lh = l.height / l.lines.len().max(1) as f32;
-        Geo { l, starts, lh }
+        let slices: Vec<&str> = text.split('\n').collect();
+        let pre = slices.iter().zip(&c.paras).take_while(|(a, (b, _))| *a == b).count();
+        let suf = slices[pre..].iter().rev().zip(c.paras[pre..].iter().rev()).take_while(|(a, (b, _))| *a == b).count();
+        let style = text_style(env, Some(inner_w), true);
+        let middle: Vec<(String, Rc<Layout>)> =
+            slices[pre..slices.len() - suf].iter().map(|s| (s.to_string(), Rc::new(layout(&env.fonts, s, &style)))).collect();
+        let end = c.paras.len() - suf;
+        c.paras.splice(pre..end, middle);
+
+        let (mut start, mut first_line) = (0, 0);
+        let paras: Vec<Para> = c
+            .paras
+            .iter()
+            .map(|(s, l)| {
+                let p = Para { start, len: s.len(), first_line, l: l.clone() };
+                start += s.len() + 1;
+                first_line += l.lines.len();
+                p
+            })
+            .collect();
+        let lh = paras.first().map_or(0.0, |p| p.l.height / p.l.lines.len().max(1) as f32);
+        Geo { paras, n_lines: first_line, lh }
+    }
+
+    fn height(&self) -> f32 {
+        self.n_lines as f32 * self.lh
+    }
+
+    /// The paragraph holding `line` and the line's index inside it.
+    fn at_line(&self, line: usize) -> (&Para, usize) {
+        let p = &self.paras[self.paras.partition_point(|p| p.first_line <= line).saturating_sub(1)];
+        (p, (line - p.first_line).min(p.l.lines.len() - 1))
+    }
+
+    /// The paragraphs that have a line in `first..last`.
+    fn visible(&self, first: usize, last: usize) -> impl Iterator<Item = &Para> {
+        let i = self.paras.partition_point(|p| p.first_line + p.l.lines.len() <= first);
+        self.paras[i..].iter().take_while(move |p| p.first_line < last)
     }
 
     fn line_of(&self, byte: usize) -> usize {
-        self.starts.partition_point(|&s| s <= byte).saturating_sub(1)
+        let p = &self.paras[self.paras.partition_point(|p| p.start <= byte).saturating_sub(1)];
+        let rel = byte.saturating_sub(p.start);
+        p.first_line + p.l.lines.partition_point(|ln| ln.glyphs.first().map_or(0, |g| g.byte) <= rel).saturating_sub(1)
+    }
+
+    /// Start of the line in the text.
+    fn line_start(&self, line: usize) -> usize {
+        let (p, i) = self.at_line(line);
+        p.start + p.line_start(i)
     }
 
     /// End of the line in the text (start of the next one or end of the text).
     fn line_end(&self, i: usize, len: usize) -> usize {
-        self.starts.get(i + 1).copied().unwrap_or(len)
+        if i + 1 < self.n_lines {
+            self.line_start(i + 1)
+        } else {
+            len
+        }
+    }
+
+    fn line_width(&self, line: usize) -> f32 {
+        let (p, i) = self.at_line(line);
+        p.l.lines[i].width
     }
 
     fn x_of(&self, line: usize, byte: usize) -> f32 {
-        self.l.caret_x(line, byte).unwrap_or(self.l.lines[line].width)
+        let (p, i) = self.at_line(line);
+        p.l.caret_x(i, byte.saturating_sub(p.start)).unwrap_or(p.l.lines[i].width)
     }
 
     fn byte_at(&self, text: &str, line: usize, x: f32) -> usize {
-        self.l.byte_at_x(text, line, x).unwrap_or(self.starts[line])
+        let (p, i) = self.at_line(line);
+        p.start + p.l.byte_at_x(&text[p.start..p.start + p.len], i, x).unwrap_or_else(|| p.line_start(i))
     }
 
     fn line_at_y(&self, y: f32) -> usize {
-        ((y / self.lh).floor().max(0.0) as usize).min(self.l.lines.len() - 1)
+        ((y / self.lh).floor().max(0.0) as usize).min(self.n_lines - 1)
     }
 }
 
@@ -79,6 +149,8 @@ pub struct TextArea<Msg> {
     caret_rect: Cell<Option<Rect>>,
     /// Rectangle size at the last paint (for keys without `rect`).
     size: Cell<(f32, f32)>,
+    /// Paragraph layouts reused between frames and keystrokes.
+    cache: RefCell<ParaCache>,
 }
 
 impl<Msg: 'static> TextArea<Msg> {
@@ -101,6 +173,7 @@ impl<Msg: 'static> TextArea<Msg> {
             preedit: String::new(),
             caret_rect: Cell::new(None),
             size: Cell::new((width, h)),
+            cache: RefCell::default(),
         };
         ui.add_widget(parent, Style::leaf(), w, measure_fn)
     }
@@ -114,7 +187,7 @@ impl<Msg: 'static> TextArea<Msg> {
 
     fn geo(&self) -> Geo {
         let (w, _) = self.size.get();
-        Geo::new(&self.env, self.edit.text(), (w - 2.0 * Self::pad(&self.env)).max(1.0))
+        Geo::new(&self.env, self.edit.text(), (w - 2.0 * Self::pad(&self.env)).max(1.0), &self.cache)
     }
 
     fn changed(&self, before: &str, sink: &MsgSink<Msg>) {
@@ -137,7 +210,7 @@ impl<Msg: 'static> TextArea<Msg> {
         let line = g.line_of(c);
         let x = g.x_of(line, c);
         let target = line as isize + n;
-        let last = g.l.lines.len() as isize - 1;
+        let last = g.n_lines as isize - 1;
         let to = if target < 0 {
             0
         } else if target > last {
@@ -194,7 +267,7 @@ impl<Msg: 'static> Widget<Msg> for TextArea<Msg> {
             shown = format!("{}{}{}", &t[..pre_at], self.preedit, &t[pre_at..]);
             &shown
         };
-        let g = Geo::new(env, text, inner_w);
+        let g = Geo::new(env, text, inner_w, &self.cache);
         let c = pre_at + self.preedit.len();
         let cl = g.line_of(c);
         let mut sc = self.scroll.get();
@@ -206,28 +279,33 @@ impl<Msg: 'static> Widget<Msg> for TextArea<Msg> {
                 sc = top;
             }
         }
-        sc = sc.clamp(0.0, (g.l.height - inner_h).max(0.0));
+        sc = sc.clamp(0.0, (g.height() - inner_h).max(0.0));
         self.scroll.set(sc);
 
         out.push(DrawCmd::ClipPush(Rect::new(rect.x + 1.0, rect.y + vpad - 1.0, rect.w - 2.0, inner_h + 2.0)));
         let origin = Point::new(rect.x + pad, rect.y + vpad - sc);
         if self.edit.has_selection() && state.focused() && self.preedit.is_empty() {
             let sel = self.edit.selection();
-            for (i, ln) in g.l.lines.iter().enumerate() {
-                let (start, end) = (g.starts[i], g.line_end(i, text.len()));
+            // Only the lines on screen.
+            let (first, last) = (((sc / g.lh).floor() as usize).min(g.n_lines), (((sc + inner_h) / g.lh).ceil() as usize).min(g.n_lines));
+            for i in first..last {
+                let (start, end) = (g.line_start(i), g.line_end(i, text.len()));
                 if sel.start >= end.max(start + 1) || sel.end <= start {
                     continue;
                 }
                 let x0 = g.x_of(i, sel.start.max(start));
-                let x1 = if sel.end >= end && i + 1 < g.l.lines.len() { ln.width + env.font_px * 0.3 } else { g.x_of(i, sel.end) };
+                let x1 = if sel.end >= end && i + 1 < g.n_lines { g.line_width(i) + env.font_px * 0.3 } else { g.x_of(i, sel.end) };
                 if x1 > x0 {
                     out.push(DrawCmd::fill(Rect::new(origin.x + x0, origin.y + i as f32 * g.lh, x1 - x0, g.lh), p.selection));
                 }
             }
         }
         let color = if state.disabled() { p.text_disabled } else { p.text };
-        for run in g.l.to_runs(origin, color) {
-            out.push(DrawCmd::Text(run));
+        let (first, last) = (((sc / g.lh).floor() as usize).min(g.n_lines), (((sc + inner_h) / g.lh).ceil() as usize).min(g.n_lines));
+        for p in g.visible(first, last) {
+            for run in p.l.to_runs(Point::new(origin.x, origin.y + p.first_line as f32 * g.lh), color) {
+                out.push(DrawCmd::Text(run));
+            }
         }
         if !self.preedit.is_empty() && g.line_of(pre_at) == cl {
             let y = origin.y + (cl + 1) as f32 * g.lh - 1.5;
@@ -259,7 +337,7 @@ impl<Msg: 'static> Widget<Msg> for TextArea<Msg> {
                 let g = self.geo();
                 let line = g.line_of(b);
                 let end = g.line_end(line, self.edit.text().len());
-                self.edit.set_caret(g.starts[line], false);
+                self.edit.set_caret(g.line_start(line), false);
                 self.edit.set_caret(end, true);
             }
         }
@@ -273,7 +351,7 @@ impl<Msg: 'static> Widget<Msg> for TextArea<Msg> {
     fn wheel(&mut self, env: &Env, rect: Rect, _dx: f32, dy: f32) -> bool {
         self.size.set((rect.w, rect.h));
         let inner_h = rect.h - 2.0 * Self::vpad(env);
-        let max = (self.geo().l.height - inner_h).max(0.0);
+        let max = (self.geo().height() - inner_h).max(0.0);
         let old = self.scroll.get();
         self.scroll.set((old - dy).clamp(0.0, max));
         true
@@ -292,7 +370,7 @@ impl<Msg: 'static> Widget<Msg> for TextArea<Msg> {
             ("Home", false) | ("End", false) => {
                 let g = self.geo();
                 let line = g.line_of(self.edit.caret());
-                let to = if code == "Home" { g.starts[line] } else { g.byte_at(self.edit.text(), line, f32::MAX) };
+                let to = if code == "Home" { g.line_start(line) } else { g.byte_at(self.edit.text(), line, f32::MAX) };
                 self.edit.set_caret(to, sh);
             }
             ("Home", true) => self.edit.home(sh),

@@ -193,6 +193,11 @@ fn paint_zone(
         x1 = x1.min(c.right().round() as i64);
         y1 = y1.min(c.bottom().round() as i64);
     }
+    // Nothing to paint: the area lies outside the clip or the framebuffer. (`clamp(x0, x1)` below
+    // panics when `x0 > x1`.)
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
     for y in y0..y1 {
         let span = zone.filter(|z| y >= z.1 && y < z.3).map(|z| (z.0.clamp(x0, x1), z.2.clamp(x0, x1)));
         let (zs, ze) = span.unwrap_or((x1, x1));

@@ -5,14 +5,18 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 ## [Unreleased]
 
 ### Fixed
+- The CPU renderer panicked (`min > max` in `clamp`) when a command with a solid interior lay entirely outside its clip rectangle, for example a filled rectangle to the right of a narrow clip. Such a command now draws nothing.
 - `Checkbox`, `Radio` and `Toggle` rows were about 17 px high, below the 24 px pointer target that `Harness::audit` requires. They now measure at least 24×24 logical px.
 - Edit shortcuts (Ctrl+A, C, X, V, Z, Y) did nothing on non-Latin keyboard layouts such as Russian: the shell named keys by their layout character (Ctrl+ф). With Ctrl or Logo held, a key whose character is not ASCII is now named by its physical letter or digit; Latin layouts such as AZERTY keep their logical keys.
 
 ### Changed
+- CI: a `perf` job on pull requests benchmarks the base and the PR back to back (`hey-layout`, `hey-widgets`), warns when a benchmark is more than 10% slower, fails above 25%, and reports the size of the `counter` binary.
+- `TextArea` lays out text paragraph by paragraph and keeps the layouts: an edit lays out only the paragraphs that changed, and painting, hit-testing and selection touch only the lines on screen. Editing a large document no longer relays out all of it on every keystroke, click or frame.
 - `List` ignores keys pressed with Alt, as the new `Table`, `TreeView` and `Splitter` do. Alt combinations reach menu and app shortcuts even while the list has focus.
 - Faster cold start with the default renderer choice: a window opens on the CPU renderer and the GPU renderer is built on a background thread, then takes over (first frame about 40 ms instead of about 500 ms on Windows). If the background renderer cannot present to the window, the shell creates a window renderer as before. `HEY_RENDERER=gpu` and `HEY_HDR=1` keep creating the GPU renderer up front.
 
 ### Added
+- `CpuRenderer` tile damage tracking: a frame redraws only the 64 px tiles whose drawing commands changed since the previous frame, with pixels identical to a full redraw. `CpuRenderer::tile_stats()` reports how many tiles were drawn, `tile_damage = false` turns it off and `invalidate()` forgets the last frame. Frames with a `Material` are always drawn in full.
 - `List::add_lazy(ui, parent, count, row_fn, width, rows, on_select)`: a list whose rows are produced on demand; only the rows on screen are read. Rows are identified by index.
 - `Table::lazy(columns, count, revision, row_fn)`: a table whose rows are produced on demand. Only the rows on screen are read, and the view is rebuilt only when `count` or `revision` changes, so a million rows cost no memory and no hashing.
 - `Table`: a virtualised grid with a header row, click and keyboard sorting (`TableEvent::Sort`, with the app doing the sorting), resizable columns (drag, or Ctrl+Left/Right), numeric columns, keyed rows that keep the selection across rebuilds, multi-select (Ctrl, Shift, Ctrl+A), type-ahead and `TableEvent::Activate`. It is mirrored in right-to-left layouts.

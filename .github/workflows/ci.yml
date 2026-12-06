@@ -53,6 +53,41 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --workspace --no-deps
 
+  perf:
+    name: performance budget
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgtk-3-dev libxdo-dev
+      - uses: Swatinem/rust-cache@v2
+      # The base and the PR are measured one after the other on the same runner, which keeps the noise of
+      # different machines out of the comparison. The GPU benchmark needs an adapter and is not run.
+      - name: Keep the comparison script
+        run: cp .github/scripts/perf_compare.py "$RUNNER_TEMP/perf_compare.py"
+      - name: Benchmark the base
+        run: |
+          git checkout --detach ${{ github.event.pull_request.base.sha }}
+          cargo bench -p hey-layout -p hey-widgets -- --save-baseline base --warm-up-time 1 --measurement-time 3
+      - name: Benchmark the PR
+        run: |
+          git checkout --detach ${{ github.event.pull_request.head.sha }}
+          cargo bench -p hey-layout -p hey-widgets -- --save-baseline pr --warm-up-time 1 --measurement-time 3
+      # Warn at +10%, fail at +25%.
+      - name: Compare
+        run: python3 "$RUNNER_TEMP/perf_compare.py" target/criterion base pr --warn 10 --fail 25
+      - name: Binary size report
+        run: |
+          cargo build --release -p counter
+          size=$(stat -c %s target/release/counter)
+          mb=$(awk -v s="$size" 'BEGIN { printf "%.2f", s / 1048576 }')
+          printf '### Binary size\n\n`counter` (release profile of the workspace): **%s MB**\n' "$mb" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$size" -gt $((8 * 1048576)) ]; then echo "::warning::counter is $mb MB (budget 8 MB)"; fi
+
   package:
     name: cargo package dry run
     runs-on: ubuntu-latest
