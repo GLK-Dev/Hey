@@ -68,6 +68,15 @@ impl Env {
     }
 }
 
+/// Membership of a roving tab index group, see [`Widget::roving`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Roving {
+    /// Identity of the group (members share it).
+    pub group: usize,
+    /// This member is the group's current one (the selected radio button).
+    pub current: bool,
+}
+
 /// A node's behaviour: painting, input, focus and accessibility. State
 /// (hover/pressed/focus/disabled) is kept by `Ui`.
 pub trait Widget<Msg> {
@@ -86,6 +95,12 @@ pub trait Widget<Msg> {
     /// Whether the widget takes keyboard focus (Tab order).
     fn focusable(&self) -> bool {
         false
+    }
+    /// Roving tab index: widgets that return the same `group` form one Tab stop (a radio group). Tab
+    /// visits only the member whose `current` is true, or the first one when none is; the arrow keys
+    /// move between the members and activate the one they land on.
+    fn roving(&self) -> Option<Roving> {
+        None
     }
     /// Mouse cursor when hovering over the widget.
     fn cursor(&self) -> hey_core::CursorIcon {
@@ -734,8 +749,66 @@ impl<Msg: 'static> Ui<Msg> {
         out
     }
 
-    fn move_focus(&mut self, back: bool) {
+    /// Tab stops: [`Ui::focus_order`] with every roving group reduced to its current member (or its first).
+    fn tab_order(&self) -> Vec<NodeId> {
         let order = self.focus_order();
+        let roving: Vec<Option<Roving>> = order.iter().map(|id| self.nodes[id].widget.roving()).collect();
+        // The one Tab stop of each group: its current member, else its first.
+        let mut stop = std::collections::HashMap::new();
+        for (id, r) in order.iter().zip(&roving) {
+            if let Some(r) = r {
+                let e = stop.entry(r.group).or_insert((*id, r.current));
+                if r.current && !e.1 {
+                    *e = (*id, true);
+                }
+            }
+        }
+        order
+            .iter()
+            .zip(&roving)
+            .filter(|(id, r)| r.is_none_or(|r| stop[&r.group].0 == **id) || self.focus == Some(**id))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// A11y ids ([`A11yNode::id`](crate::A11yNode::id)) of the widgets the keyboard can reach: the Tab
+    /// stops, and the other members of a roving group that has a Tab stop (reached with the arrow keys).
+    /// Inside a focus trap only the trapped subtree counts, see [`Ui::focus_trapped`].
+    pub fn keyboard_reachable(&self) -> std::collections::HashSet<u64> {
+        let stops = self.tab_order();
+        let groups: std::collections::HashSet<usize> =
+            stops.iter().filter_map(|id| self.nodes[id].widget.roving()).map(|r| r.group).collect();
+        self.focus_order()
+            .into_iter()
+            .filter(|id| stops.contains(id) || self.nodes[id].widget.roving().is_some_and(|r| groups.contains(&r.group)))
+            .map(Self::a11y_id)
+            .collect()
+    }
+
+    /// Whether a focus trap (a modal) limits Tab to a subtree.
+    pub fn focus_trapped(&self) -> bool {
+        self.trap.is_some()
+    }
+
+    /// An arrow key inside a roving group: focuses and activates the neighbour. `false` if the focused
+    /// widget is not in a group.
+    fn roving_step(&mut self, forward: bool) -> bool {
+        let Some(f) = self.focus else { return false };
+        let Some(group) = self.nodes.get(&f).and_then(|n| n.widget.roving()).map(|r| r.group) else { return false };
+        let members: Vec<NodeId> =
+            self.focus_order().into_iter().filter(|id| self.nodes[id].widget.roving().is_some_and(|r| r.group == group)).collect();
+        let Some(i) = members.iter().position(|&m| m == f) else { return false };
+        let n = members.len();
+        let next = members[if forward { (i + 1) % n } else { (i + n - 1) % n }];
+        let prev = self.focus;
+        self.focus = Some(next);
+        self.notify_focus(prev);
+        self.activate(next);
+        true
+    }
+
+    fn move_focus(&mut self, back: bool) {
+        let order = self.tab_order();
         if order.is_empty() {
             self.focus = None;
             return;
@@ -1186,6 +1259,16 @@ impl<Msg: 'static> Ui<Msg> {
                     true
                 }
                 c if self.focus.is_some_and(|f| self.key_to(f, c, *mods)) => true,
+                c @ ("ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight") if !mods.ctrl && !mods.alt && !mods.shift => {
+                    let rtl = self.env.rtl();
+                    let forward = match c {
+                        "ArrowDown" => true,
+                        "ArrowUp" => false,
+                        "ArrowRight" => !rtl,
+                        _ => rtl,
+                    };
+                    self.roving_step(forward)
+                }
                 "Enter" | " " if self.focus.is_some() && !mods.ctrl && !mods.alt => {
                     if let Some(f) = self.focus {
                         self.activate(f);

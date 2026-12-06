@@ -213,6 +213,9 @@ impl<Msg: 'static> Widget<Msg> for Radio<Msg> {
     fn focusable(&self) -> bool {
         true
     }
+    fn roving(&self) -> Option<crate::ui::Roving> {
+        Some(crate::ui::Roving { group: Rc::as_ptr(&self.group) as usize, current: self.group.get() == Some(self.index) })
+    }
     fn activate(&mut self, sink: &MsgSink<Msg>) {
         if self.group.get() != Some(self.index) {
             self.group.set(Some(self.index));

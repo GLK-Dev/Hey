@@ -81,3 +81,60 @@ fn controls_basic() {
     ProgressBar::set(&mut ui, pb, 2.0);
     ui.paint(vp);
 }
+
+fn radios(n: usize) -> (Ui<M>, MsgSink<M>, Rc<Cell<Option<usize>>>) {
+    let mut f = Fonts::new();
+    let onest = f.add_file(concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/onest/Onest[wght].ttf")).unwrap();
+    let sink = MsgSink::new();
+    let mut ui: Ui<M> = Ui::new(Theme::dark(), std::sync::Arc::new(f), vec![onest], sink.clone());
+    let root = ui.root();
+    let group = Rc::new(Cell::new(None));
+    for i in 0..n {
+        Radio::add(&mut ui, root, &format!("R{i}"), i, group.clone(), Callback::new(M::Radio));
+    }
+    Slider::add(&mut ui, root, 0.0, 100.0, 0.0, 200.0, Callback::new(M::Slide));
+    ui.paint(Size::new(400.0, 400.0));
+    (ui, sink, group)
+}
+
+#[test]
+fn radio_group_is_one_tab_stop_and_arrows_move_the_choice() {
+    let (mut ui, sink, group) = radios(3);
+    // Nothing selected: Tab lands on the first radio, the next Tab leaves the group.
+    ui.event(&key("Tab"));
+    let first = ui.focused().unwrap();
+    ui.event(&key("Tab"));
+    assert_ne!(ui.focused(), Some(first));
+    ui.event(&key("Tab"));
+    assert_eq!(ui.focused(), Some(first), "Tab wraps to the group, not to its second member");
+
+    // Arrows move focus and select; they wrap.
+    ui.event(&key("ArrowDown"));
+    assert_eq!(sink.drain(), [M::Radio(1)]);
+    ui.event(&key("ArrowRight"));
+    assert_eq!(sink.drain(), [M::Radio(2)]);
+    ui.event(&key("ArrowDown"));
+    assert_eq!(sink.drain(), [M::Radio(0)]);
+    ui.event(&key("ArrowUp"));
+    assert_eq!(sink.drain(), [M::Radio(2)]);
+    assert_eq!(group.get(), Some(2));
+
+    // With a selection, Tab enters the group at the selected radio.
+    ui.event(&key("Tab")); // slider
+    ui.event(&key("Tab")); // back to the group
+    ui.event(&key("Tab")); // slider again: still one stop
+    assert_eq!(group.get(), Some(2));
+    ui.event(&key("Tab"));
+    ui.event(&key("ArrowUp"));
+    assert_eq!(sink.drain(), [M::Radio(1)]);
+}
+
+#[test]
+fn every_radio_is_keyboard_reachable_through_the_group() {
+    let (ui, _sink, _group) = radios(3);
+    let tree = ui.a11y_tree();
+    let reachable = ui.keyboard_reachable();
+    let radios: Vec<_> = tree.nodes.iter().filter(|n| n.a11y.role == hey_widgets::Role::RadioButton).collect();
+    assert_eq!(radios.len(), 3);
+    assert!(radios.iter().all(|n| reachable.contains(&n.id)));
+}

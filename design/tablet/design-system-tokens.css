@@ -1,0 +1,143 @@
+/* HeOS — generated from tokens.json */
+:root, [data-theme="industrial-dark"] {
+  --bg: #14161b; /* Фон окон и страниц. */
+  --surface: #181a20; /* Панели, боковые списки, строка Deskbar. */
+  --surface-raised: #20232b; /* Карточки, поля ввода, поднятые элементы. */
+  --line: #2c303a; /* Разделители и рамки в 1px. */
+  --ink: #f2f4f8; /* Основной текст на bg и surface. */
+  --ink-muted: #9aa3b2; /* Подписи, вторичный текст. */
+  --accent: #f5a623; /* Главный акцент темы: выбранный элемент, главная кнопка, вкладка окна. */
+  --accent-ink: #14161b; /* Текст и значки поверх accent. */
+  --signal: #00e5ff; /* Второй акцент: ссылки, фокус, индикатор активности. */
+  --desktop: #14161b; /* Цвет рабочего стола под обоями. */
+  --success: #00ff66; /* Успех (всегда со значком). */
+  --warning: #f5a623; /* Внимание. */
+  --error: #ff3366; /* Ошибка и необратимые действия. Красный не используется ни для чего другого. */
+  --media: #b026ff; /* Медиа и ИИ. */
+  --accent-amber: #f5a623; /* Набор акцентов Accent Engine: янтарь (по умолчанию). */
+  --accent-cyan: #00e5ff; /* Набор акцентов: неоновый циан. */
+  --accent-green: #00ff66; /* Набор акцентов: зелёный. */
+  --accent-crimson: #ff3366; /* Набор акцентов: малиновый; также цвет ошибки. */
+  --accent-purple: #b026ff; /* Набор акцентов: фиолетовый. */
+}
+[data-theme="night-ops"] {
+  --bg: #0e1210;
+  --surface: #141916;
+  --surface-raised: #1b221d;
+  --line: #243028;
+  --ink: #e6f2e9;
+  --ink-muted: #8fa394;
+  --accent: #00ff66;
+  --accent-ink: #0e1210;
+  --signal: #00e5ff;
+  --desktop: #0e1210;
+  --success: #7cffb0;
+  --warning: #ffb000;
+  --error: #ff4d6d;
+  --media: #c77dff;
+}
+[data-theme="zeta"] {
+  --bg: #2a323d;
+  --surface: #343e4b;
+  --surface-raised: #3e4958;
+  --line: #4a5666;
+  --ink: #f2f5f9;
+  --ink-muted: #b4c0ce;
+  --accent: #ffcc00;
+  --accent-ink: #1e242c;
+  --signal: #98b4d1;
+  --desktop: #98b4d1;
+  --success: #5be37d;
+  --warning: #ff9f1a;
+  --error: #ff7070;
+  --media: #c79bff;
+}
+:root {
+  --space-1: 4px; /* Зазор между значком и подписью. */
+  --space-2: 8px; /* Внутренний отступ кнопок. */
+  --space-3: 12px; /* Отступ между строками списка. */
+  --space-4: 16px; /* Отступ в карточках и панелях. */
+  --space-6: 24px; /* Отступ между секциями. */
+  --space-8: 32px; /* Поля окна. */
+  --radius-0: 0; /* Стандартные прямые углы всех элементов. */
+  --chamfer-sm: 8px; /* Срез 45° кнопок и полей (верхний левый и нижний правый углы). */
+  --chamfer-md: 16px; /* Срез 45° карточек и вкладок. */
+  --chamfer-lg: 18px; /* Срез 45° диалогов и плавающих окон. */
+  --font-sans: "Space Grotesk", "Onest", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "DejaVu Sans Mono", monospace;
+  --text-display: 700 120px/0.95 var(--font-sans); /* Логотип-надпись, обложки. */
+  --text-title: 700 28px/34px var(--font-sans); /* Заголовок окна или страницы. */
+  --text-heading: 600 18px/24px var(--font-sans); /* Заголовок раздела. */
+  --text-body: 400 14px/20px var(--font-sans); /* Основной текст интерфейса. */
+  --text-label: 500 12px/16px var(--font-sans); /* Подписи значков, кнопок, полей. */
+  --text-code: 400 13px/20px var(--font-mono); /* Terminal, пути, идентификаторы. */
+}
+.display {
+  font-family: var(--font-sans);
+  font-size: 120px;
+  line-height: 0.95;
+  font-weight: 700;
+  letter-spacing: -2px;
+}
+.title {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.heading {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+/* Планшет */
+:root {
+  --touch-min: 48px; /* Минимальная сенсорная цель на планшете; 44px — абсолютный предел. */
+  --touch-comfort: 56px; /* Главные действия, клавиши экранной клавиатуры, значки дока. */
+  --touch-gap: 8px; /* Минимальный зазор между сенсорными целями. */
+  --row-touch: 64px; /* Строка списка на планшете; 72px со второй строкой. */
+  --field-touch: 52px; /* Поле ввода на планшете. */
+  --statusbar: 32px; /* Высота статус-бара планшета. */
+  --home-indicator: 140px; /* Ширина полосы жеста «домой», высота 5px. */
+  --safe-edge: 24px; /* Зона края под жесты: в ней нет интерактивных элементов. */
+  --dock-icon: 56px; /* Значок в доке; 72–76px на домашнем экране. */
+  --bp-medium: 600px; /* Точка перелома: планшет книжно (1–2 колонки, нижние вкладки). */
+  --bp-expanded: 840px; /* Точка перелома: планшет альбомно (2 колонки, боковая панель). */
+  --bp-large: 1200px; /* Точка перелома: большой планшет и док-станция (3 колонки, окна). */
+  --long-press: 450ms; --sheet-open: 280ms;
+}
+[data-theme="night-ops"] { --sheet-open: 220ms; }
+[data-theme="zeta"] { --sheet-open: 160ms; }
+
+/* Режимы ввода планшета */
+:root {
+  --menu-row-pointer: 34px; /* Строка меню, когда подключена мышь или трекпад: плотность как на десктопе. */
+  --pointer-hover: 1px; /* Рамка наведения указателя (цвет accent); на сенсоре наведения нет. */
+  --pen-hover-ring: 2px; /* Кольцо предпросмотра пера над экраном, цвет signal; диаметр = толщина линии. */
+  --pen-toolbar-tool: 56px; /* Кнопка инструмента на панели стилуса. */
+}

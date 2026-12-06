@@ -151,10 +151,10 @@ Acceptance (met): a 100k-row table renders at 16 ms per frame or less on the CPU
 
 Goal: every control is usable from the keyboard and a screen reader.
 
-- [ ] Arrow-key navigation with a roving tab index inside composite widgets (Differentiator 4).
-- [ ] `Harness::audit` checks a keyboard path to every control; the cookbook example fails CI on a violation.
-- [ ] Screen reader QA with NVDA, Narrator and Orca through AccessKit, including live-region announcements for `Toast`.
-- [ ] Text scale read from the OS on Windows and Linux.
+- [x] Roving tab index (`Widget::roving`, `Roving`): a radio group is one Tab stop (the selected radio, else the first) and the arrow keys move and select, mirrored in RTL. `Tabs`, `List`, `Table`, `TreeView` and `Slider` already handled arrows inside one Tab stop. Any new composite widget joins through `Widget::roving`.
+- [x] `Harness::audit` checks a keyboard path to every control (`IssueKind::KeyboardUnreachable`, from `Ui::keyboard_reachable`: Tab stops plus roving group members); the explorer test fails CI on a violation, and the cookbook shows the pattern. Skipped while a focus trap (a modal) is active.
+- [~] Screen reader QA with NVDA, Narrator and Orca through AccessKit. Done: `Role::Status` nodes (the `Toast`) are exported as polite live regions, covered by a unit test. Open: a manual session with each reader (needs the readers and a person to listen; not automatable here).
+- [x] Text scale read from the OS on Windows (`TextScaleFactor` in the registry) and Linux (`QT_FONT_DPI`, GNOME `text-scaling-factor`), applied at start and when the appearance poll sees a change (`hey-shell/src/os.rs`).
 
 Acceptance: an NVDA session completes the main flows of `examples/explorer`.
 

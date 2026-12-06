@@ -17,6 +17,9 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 - Faster cold start with the default renderer choice: a window opens on the CPU renderer and the GPU renderer is built on a background thread, then takes over (first frame about 40 ms instead of about 500 ms on Windows). If the background renderer cannot present to the window, the shell creates a window renderer as before. `HEY_RENDERER=gpu` and `HEY_HDR=1` keep creating the GPU renderer up front.
 
 ### Added
+- A `Toast` and any other status node reach screen readers as a polite live region, so the message is announced without moving focus.
+- `Harness::audit` also reports `IssueKind::KeyboardUnreachable`: a focusable control that neither Tab nor the arrow keys of a roving group reach. `Ui::keyboard_reachable` and `Ui::focus_trapped` support it; `audit_keyboard` is the lint on its own.
+- Roving tab index: a `Radio` group is a single Tab stop, and the arrow keys move the choice (Left and Right swap in right-to-left layouts). New `Widget::roving` and `Roving` let other composite widgets do the same.
 - `TreeView::cached(revision, items_fn)`: a tree whose items are built only when the revision changes, so a large tree is not hashed on every rebuild.
 - Benchmarks `table_100k_cpu_frame_1080p` and `ui_cpu_partial_update_1080p`.
 - `CpuRenderer` tile damage tracking: a frame redraws only the 64 px tiles whose drawing commands changed since the previous frame, with pixels identical to a full redraw. `CpuRenderer::tile_stats()` reports how many tiles were drawn, `tile_damage = false` turns it off and `invalidate()` forgets the last frame. Frames with a `Material` are always drawn in full.

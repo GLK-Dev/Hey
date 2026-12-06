@@ -21,6 +21,8 @@ pub enum IssueKind {
     SmallTarget,
     /// An interactive control cannot be reached by keyboard focus.
     NotFocusable,
+    /// A focusable control that neither Tab nor the arrow keys of a roving group ever reach.
+    KeyboardUnreachable,
     /// Tab reaches this control's group after a sibling group that reads later: the sibling
     /// sits below it, or on the same line to its right (left-to-right reading order).
     FocusOrder,
@@ -45,6 +47,7 @@ impl fmt::Display for Issue {
             IssueKind::Unnamed => "has no accessible name",
             IssueKind::SmallTarget => "is smaller than 24x24 logical px",
             IssueKind::NotFocusable => "cannot be reached by keyboard",
+            IssueKind::KeyboardUnreachable => "is focusable but no key sequence reaches it",
             IssueKind::FocusOrder => "is reached by Tab out of reading order",
         };
         write!(f, "{:?} \"{}\" (node {}) {what}", self.role, self.label, self.node)
@@ -100,6 +103,16 @@ pub fn audit_tree_in(tree: &A11yTree, dir: Direction) -> Vec<Issue> {
     }
     focus_order(tree, dir == Direction::Rtl, &mut out);
     out
+}
+
+/// Interactive, enabled, focusable controls that are not in `reachable` (see `Ui::keyboard_reachable`).
+/// Skip this when a focus trap is active: the page behind a modal is unreachable on purpose.
+pub fn audit_keyboard(tree: &A11yTree, reachable: &std::collections::HashSet<u64>) -> Vec<Issue> {
+    tree.nodes
+        .iter()
+        .filter(|n| interactive(n.a11y.role) && !n.disabled && n.focusable && !reachable.contains(&n.id))
+        .map(|n| issue(IssueKind::KeyboardUnreachable, n))
+        .collect()
 }
 
 /// A widget that `Tab` stops on.
@@ -168,6 +181,19 @@ mod tests {
     fn order_issues_in(nodes: Vec<A11yNode>, dir: Direction) -> Vec<u64> {
         let tree = A11yTree { root: nodes[0].id, nodes, focus: None };
         audit_tree_in(&tree, dir).into_iter().filter(|i| i.kind == IssueKind::FocusOrder).map(|i| i.node).collect()
+    }
+
+    #[test]
+    fn focusable_controls_outside_the_reachable_set_are_flagged() {
+        let nodes = vec![
+            node(1, (0.0, 0.0, 400.0, 100.0), false, &[2, 3]),
+            node(2, (0.0, 0.0, 100.0, 40.0), true, &[]),
+            node(3, (0.0, 50.0, 100.0, 40.0), true, &[]),
+        ];
+        let tree = A11yTree { root: 1, nodes, focus: None };
+        let reachable: std::collections::HashSet<u64> = [2].into();
+        let issues = audit_keyboard(&tree, &reachable);
+        assert_eq!(issues.iter().map(|i| (i.kind, i.node)).collect::<Vec<_>>(), [(IssueKind::KeyboardUnreachable, 3)]);
     }
 
     #[test]

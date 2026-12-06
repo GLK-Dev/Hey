@@ -118,6 +118,15 @@ DatePicker::new(m.since).range(first, last).label("Changed since").view("since",
 
 `Ui::a11y_tree()` builds an AccessKit tree from widget roles and labels, and `hey-shell` exposes it to the OS. Custom widgets provide a role by implementing `Widget::a11y`.
 
+Make accessibility a test, not a hope. `Harness::audit()` returns the problems of the current screen: controls without a name, targets under 24 px, controls the keyboard cannot reach, Tab order that disagrees with reading order, and focusable controls that no key sequence reaches. Fail the build when it is not empty (`examples/explorer/tests/explorer.rs` runs it at 100, 150 and 200 % text scale in both directions):
+
+```rust
+let issues = h.audit();
+assert!(issues.is_empty(), "{issues:#?}");
+```
+
+A group of related controls such as radio buttons is one Tab stop and the arrow keys move inside it. A custom widget joins a group by returning `Some(Roving { group, current })` from `Widget::roving`.
+
 ## Localisation
 
 `hey-i18n` loads Fluent bundles and formats numbers and dates per locale. Text layout handles bidirectional (RTL) runs.

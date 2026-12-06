@@ -19,7 +19,7 @@ mod audit;
 mod layout;
 
 pub use app::TestApp;
-pub use audit::{audit_tree, audit_tree_in, Issue, IssueKind, MIN_TARGET};
+pub use audit::{audit_keyboard, audit_tree, audit_tree_in, Issue, IssueKind, MIN_TARGET};
 pub use hey_core::{Entry, ParseError, Recording};
 pub use layout::{audit_layout, LayoutIssue, LayoutIssueKind};
 
@@ -100,7 +100,12 @@ impl<Msg: 'static> Harness<Msg> {
     /// An empty list means the UI passes; use `assert!(h.audit().is_empty(), ...)` in tests.
     pub fn audit(&mut self) -> Vec<Issue> {
         self.frame();
-        audit_tree_in(&self.ui.a11y_tree(), self.ui.direction())
+        let tree = self.ui.a11y_tree();
+        let mut issues = audit_tree_in(&tree, self.ui.direction());
+        if !self.ui.focus_trapped() {
+            issues.extend(audit_keyboard(&tree, &self.ui.keyboard_reachable()));
+        }
+        issues
     }
 
     /// Layout lints over the current tree: clipped children and overlapping siblings.
