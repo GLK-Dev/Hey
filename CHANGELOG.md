@@ -10,6 +10,7 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 - Edit shortcuts (Ctrl+A, C, X, V, Z, Y) did nothing on non-Latin keyboard layouts such as Russian: the shell named keys by their layout character (Ctrl+ф). With Ctrl or Logo held, a key whose character is not ASCII is now named by its physical letter or digit; Latin layouts such as AZERTY keep their logical keys.
 
 ### Changed
+- `MouseButton` is `#[non_exhaustive]`, so extra buttons (back, forward, pen barrel) can be added without a breaking change. Code outside `hey-core` that matches on it needs a wildcard arm.
 - CI: a `perf` job on pull requests benchmarks the base and the PR back to back (`hey-layout`, `hey-widgets`), warns when a benchmark is more than 10% slower, fails above 25%, and reports the size of the `counter` binary.
 - `TextArea` lays out text paragraph by paragraph and keeps the layouts: an edit lays out only the paragraphs that changed, and painting, hit-testing and selection touch only the lines on screen. Editing a large document no longer relays out all of it on every keystroke, click or frame.
 - `List` ignores keys pressed with Alt, as the new `Table`, `TreeView` and `Splitter` do. Alt combinations reach menu and app shortcuts even while the list has focus.
