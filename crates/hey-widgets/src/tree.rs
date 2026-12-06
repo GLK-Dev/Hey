@@ -18,6 +18,7 @@ use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 /// An item of a [`TreeView`]: a stable id, a label and maybe children.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -107,7 +108,7 @@ pub enum TreeEvent {
 /// ```
 #[derive(Clone, Debug)]
 pub struct TreeView {
-    items: Vec<TreeItem>,
+    items: Source,
     label: String,
     selected: Option<String>,
     visible: usize,
@@ -115,9 +116,41 @@ pub struct TreeView {
     style: Style,
 }
 
+/// Where a tree gets its items.
+#[derive(Clone)]
+enum Source {
+    Items(Vec<TreeItem>),
+    /// Built only when the view is rebuilt, which happens when `revision` changes.
+    Cached {
+        revision: u64,
+        make: Rc<dyn Fn() -> Vec<TreeItem>>,
+    },
+}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Source::Items(v) => f.debug_tuple("Items").field(&v.len()).finish(),
+            Source::Cached { revision, .. } => f.debug_struct("Cached").field("revision", revision).finish(),
+        }
+    }
+}
+
 impl TreeView {
+    /// A tree whose items are built by `items` only when the tree is actually rebuilt. The tree cannot
+    /// see inside `items`, so it is rebuilt when `revision` changes (and when the options change): bump
+    /// `revision` whenever an item, a label or the children of an item change. Until then the app builds
+    /// and hashes nothing, however large the tree is. Use [`TreeItem::lazy`] as well to load the children
+    /// of a folder only when it is expanded.
+    pub fn cached(revision: u64, items: impl Fn() -> Vec<TreeItem> + 'static) -> Self {
+        let mut t = TreeView::new(Vec::new());
+        t.items = Source::Cached { revision, make: Rc::new(items) };
+        t
+    }
+
     /// A tree with top-level `items`.
     pub fn new(items: Vec<TreeItem>) -> Self {
+        let items = Source::Items(items);
         TreeView { items, label: "Tree".into(), selected: None, visible: 10, width: 240.0, style: Style::leaf() }
     }
 
@@ -155,7 +188,11 @@ impl TreeView {
 
     fn props(&self) -> u64 {
         let mut h = DefaultHasher::new();
-        (&self.items, &self.label, &self.selected, self.visible, self.width.to_bits(), format!("{:?}", self.style)).hash(&mut h);
+        match &self.items {
+            Source::Items(v) => v.hash(&mut h),
+            Source::Cached { revision, .. } => revision.hash(&mut h),
+        }
+        (&self.label, &self.selected, self.visible, self.width.to_bits(), format!("{:?}", self.style)).hash(&mut h);
         h.finish()
     }
 
@@ -163,8 +200,12 @@ impl TreeView {
     pub fn add<Msg: 'static>(self, ui: &mut Ui<Msg>, parent: NodeId, on_event: Callback<Msg, TreeEvent>) -> NodeId {
         let rh = row_height(&ui.env);
         let (width, height) = (self.width, rh * self.visible as f32 + 2.0);
+        let items = match self.items {
+            Source::Items(v) => v,
+            Source::Cached { make, .. } => make(),
+        };
         let mut expanded = HashSet::new();
-        for it in &self.items {
+        for it in &items {
             it.walk(&mut |i| {
                 if i.open {
                     expanded.insert(i.id.clone());
@@ -172,7 +213,7 @@ impl TreeView {
             });
         }
         let mut w = TreeWidget {
-            items: self.items,
+            items,
             flat: Vec::new(),
             expanded,
             label: self.label,

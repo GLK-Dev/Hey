@@ -16,6 +16,8 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 - Faster cold start with the default renderer choice: a window opens on the CPU renderer and the GPU renderer is built on a background thread, then takes over (first frame about 40 ms instead of about 500 ms on Windows). If the background renderer cannot present to the window, the shell creates a window renderer as before. `HEY_RENDERER=gpu` and `HEY_HDR=1` keep creating the GPU renderer up front.
 
 ### Added
+- `TreeView::cached(revision, items_fn)`: a tree whose items are built only when the revision changes, so a large tree is not hashed on every rebuild.
+- Benchmarks `table_100k_cpu_frame_1080p` and `ui_cpu_partial_update_1080p`.
 - `CpuRenderer` tile damage tracking: a frame redraws only the 64 px tiles whose drawing commands changed since the previous frame, with pixels identical to a full redraw. `CpuRenderer::tile_stats()` reports how many tiles were drawn, `tile_damage = false` turns it off and `invalidate()` forgets the last frame. Frames with a `Material` are always drawn in full.
 - `List::add_lazy(ui, parent, count, row_fn, width, rows, on_select)`: a list whose rows are produced on demand; only the rows on screen are read. Rows are identified by index.
 - `Table::lazy(columns, count, revision, row_fn)`: a table whose rows are produced on demand. Only the rows on screen are read, and the view is rebuilt only when `count` or `revision` changes, so a million rows cost no memory and no hashing.

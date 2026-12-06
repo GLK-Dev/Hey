@@ -183,3 +183,33 @@ fn the_app_moves_the_selection_by_changing_selected() {
     assert!(!f.ui.event(&UiEvent::KeyDown { code: "ArrowUp".into(), mods: alt }));
     assert!(f.value().starts_with("charlie"));
 }
+
+#[test]
+fn cached_tree_builds_its_items_only_when_the_revision_changes() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let mut f = Fonts::new();
+    let onest = f.add_file(concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/onest/Onest[wght].ttf")).unwrap();
+    let sink = MsgSink::new();
+    let mut ui: Ui<TreeEvent> = Ui::new(Theme::dark(), std::sync::Arc::new(f), vec![onest], sink);
+    let root = ui.root();
+    let built = Rc::new(Cell::new(0usize));
+    let view = |revision: u64| {
+        let built = built.clone();
+        let t = TreeView::cached(revision, move || {
+            built.set(built.get() + 1);
+            vec![TreeItem::new("/", "root")
+                .open()
+                .children((0..100_000).map(|i| TreeItem::new(format!("/{i}"), format!("item {i}"))).collect())]
+        });
+        vec![t.rows_visible(ROWS).view("tree", Callback::new(|e| e))]
+    };
+    ui.reconcile(root, view(1));
+    ui.paint(Size::new(400.0, 300.0));
+    assert_eq!(built.get(), 1);
+    ui.reconcile(root, view(1));
+    ui.reconcile(root, view(1));
+    assert_eq!(built.get(), 1, "the same revision builds and hashes nothing");
+    ui.reconcile(root, view(2));
+    assert_eq!(built.get(), 2, "a new revision rebuilds the tree");
+}

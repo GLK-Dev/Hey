@@ -9,7 +9,7 @@ use hey_layout::Style;
 use hey_render_cpu::CpuRenderer;
 use hey_style::{Theme, Variant};
 use hey_text::Fonts;
-use hey_widgets::{Button, Label, Ui};
+use hey_widgets::{Button, Column, Label, Table, TableRow, Ui};
 use std::hint::black_box;
 use std::sync::Arc;
 
@@ -64,15 +64,51 @@ fn bench(c: &mut Criterion) {
         let mut ui = typical_ui(&fonts, id);
         let mut r = CpuRenderer::new(1920, 1080);
         r.fonts = Some(fonts.clone());
+        // The same frame every iteration: without this the tiles are kept and nothing is measured.
+        r.tile_damage = false;
         b.iter(|| {
             let list = ui.paint(vp);
             r.render(&list, Viewport { width: 1920, height: 1080, scale: 1.0 });
         });
     });
 
+    // Acceptance of 0.3.2: a table of 100 000 rows, a full frame on the CPU at 1080p (paint + raster) in 16 ms or less.
+    c.bench_function("table_100k_cpu_frame_1080p", |b| {
+        let mut ui: Ui<()> = Ui::new(Theme::dark(), fonts.clone(), vec![id], MsgSink::new());
+        let root = ui.root();
+        let table = Table::lazy(vec![Column::new("Name", 300.0), Column::new("Size", 120.0).numeric()], 100_000, 1, |i| {
+            TableRow::new(i, [format!("file-{i}.txt"), format!("{} KB", i % 977)])
+        })
+        .rows_visible(36);
+        ui.reconcile(root, vec![table.view("table", Callback::new(|_| ()))]);
+        let mut r = CpuRenderer::new(1920, 1080);
+        r.fonts = Some(fonts.clone());
+        r.tile_damage = false;
+        b.iter(|| {
+            let list = ui.paint(vp);
+            r.render(&list, Viewport { width: 1920, height: 1080, scale: 1.0 });
+        });
+    });
+
+    // A partial update: one frame differs from the next in a small area, tile damage on.
+    c.bench_function("ui_cpu_partial_update_1080p", |b| {
+        let mut r = CpuRenderer::new(1920, 1080);
+        let (a, z) = (synthetic_list(1920.0, 1080.0), {
+            let mut l = synthetic_list(1920.0, 1080.0);
+            l.push(DrawCmd::fill(Rect::new(100.0, 100.0, 200.0, 40.0), Color::hex(0xFF0000)));
+            l
+        });
+        let mut flip = false;
+        b.iter(|| {
+            flip = !flip;
+            r.render(black_box(if flip { &a } else { &z }), Viewport { width: 1920, height: 1080, scale: 1.0 });
+        });
+    });
+
     for (name, w, h) in [("cpu_raster_2000_rects_1080p", 1920u32, 1080u32), ("cpu_raster_2000_rects_4k", 3840, 2160)] {
         let list = synthetic_list(w as f32, h as f32);
         let mut r = CpuRenderer::new(w, h);
+        r.tile_damage = false;
         c.bench_function(name, |b| b.iter(|| r.render(black_box(&list), Viewport { width: w, height: h, scale: 1.0 })));
     }
 }
