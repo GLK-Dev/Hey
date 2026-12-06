@@ -194,7 +194,7 @@ Principles:
 
 ### 0.3.5 prerequisite (before the API freeze)
 
-- [ ] Mark the input enums (`UiEvent`, `Key`, `Modifiers`, pointer types) `#[non_exhaustive]`, so touch and pen events can be added after the freeze without a breaking change.
+- [x] Input enums are `#[non_exhaustive]` so touch and pen can be added after the freeze: `UiEvent` already was, `MouseButton` is now. (`Key` is a node identifier, not input; `Modifiers` stays a plain struct, touch adds no modifiers.)
 
 ### 0.4.0: touch and pen input model
 

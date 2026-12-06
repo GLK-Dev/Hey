@@ -70,6 +70,7 @@ impl Modifiers {
 
 /// Mouse button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MouseButton {
     /// Primary (usually left) button.
     Left,
