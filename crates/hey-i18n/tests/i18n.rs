@@ -1,4 +1,34 @@
-use hey_i18n::{direction_of, format_date, format_number, Arg, Direction, I18n};
+use hey_i18n::{direction_of, first_weekday, format_date, format_number, month_names, parse_number, weekday_names, Arg, Direction, I18n};
+
+#[test]
+fn numbers_parse_back_in_every_locale() {
+    for loc in ["en", "ru", "de", "fr", "ar"] {
+        for n in [0.0, -1.5, 1234567.25, -0.25] {
+            let text = format_number(loc, n, 2);
+            assert_eq!(parse_number(loc, &text), Some(n), "{loc}: {text}");
+        }
+    }
+    assert_eq!(parse_number("ru", "3,5"), Some(3.5));
+    assert_eq!(parse_number("ru", "\u{2212}7"), Some(-7.0));
+    assert_eq!(parse_number("de", "1.000"), Some(1000.0), "a dot groups digits in German");
+    assert_eq!(parse_number("en", "+42"), Some(42.0));
+    for bad in ["", "-", "1-2", "abc", "1,2,3.4.5", "."] {
+        assert_eq!(parse_number("en", bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn calendars_know_their_first_day_and_names() {
+    assert_eq!(first_weekday("en-US"), 6);
+    assert_eq!(first_weekday("en"), 6);
+    assert_eq!(first_weekday("en-GB"), 0);
+    assert_eq!(first_weekday("ru"), 0);
+    assert_eq!(first_weekday("ar-EG"), 5);
+    assert_eq!(first_weekday("he"), 6);
+    assert_eq!(month_names("ru")[2], "Март");
+    assert_eq!(month_names("xx")[11], "December");
+    assert_eq!(weekday_names("de")[0], "Mo");
+}
 
 fn sample() -> I18n {
     let mut i = I18n::new("en");

@@ -39,6 +39,13 @@ fn role(r: Role) -> AkRole {
         Role::Tooltip => AkRole::Tooltip,
         Role::Dialog => AkRole::Dialog,
         Role::Status => AkRole::Status,
+        Role::Table => AkRole::Table,
+        Role::Tree => AkRole::Tree,
+        Role::MenuBar => AkRole::MenuBar,
+        Role::MenuItem => AkRole::MenuItem,
+        Role::Splitter => AkRole::Splitter,
+        Role::SpinButton => AkRole::SpinButton,
+        Role::DateInput => AkRole::DateInput,
         _ => AkRole::GenericContainer,
     }
 }
@@ -84,8 +91,17 @@ pub fn to_update(tree: &A11yTree, title: &str) -> TreeUpdate {
                 if n.focusable {
                     node.add_action(Action::Focus);
                 }
-                if matches!(n.a11y.role, Role::Button | Role::CheckBox | Role::Switch | Role::RadioButton | Role::TabList | Role::ComboBox)
-                {
+                if matches!(
+                    n.a11y.role,
+                    Role::Button
+                        | Role::CheckBox
+                        | Role::Switch
+                        | Role::RadioButton
+                        | Role::TabList
+                        | Role::ComboBox
+                        | Role::MenuItem
+                        | Role::DateInput
+                ) {
                     node.add_action(Action::Click);
                 }
             }

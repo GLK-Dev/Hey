@@ -331,3 +331,104 @@ pub fn format_date(locale: &str, year: i32, month: u32, day: u32) -> String {
         _ => format!("{year}-{month:02}-{day:02}"), // ja, zh, ko, sv and unknown: ISO 8601
     }
 }
+
+/// Reads a number typed in the conventions of `locale`: group separators (and any spaces) are
+/// skipped, the locale's decimal separator is the decimal point, and `-` or `−` negates. Where
+/// the decimal separator is `,` and `.` does not group digits, `.` is accepted as a decimal point
+/// too. `None` if the text is not a number.
+///
+/// ```
+/// assert_eq!(hey_i18n::parse_number("de", "1.234,5"), Some(1234.5));
+/// assert_eq!(hey_i18n::parse_number("ru", "1 234.5"), Some(1234.5));
+/// assert_eq!(hey_i18n::parse_number("en", "1,234.5"), Some(1234.5));
+/// assert_eq!(hey_i18n::parse_number("en", "1.2.3"), None);
+/// ```
+pub fn parse_number(locale: &str, text: &str) -> Option<f64> {
+    let (group, dec) = separators(locale);
+    let mut s = String::new();
+    let mut seen_point = false;
+    for (i, c) in text.trim().char_indices() {
+        let mut buf = [0u8; 4];
+        let cs: &str = c.encode_utf8(&mut buf);
+        if c.is_whitespace() || cs == group {
+            continue;
+        }
+        if cs == dec || (c == '.' && dec == "," && group != ".") {
+            if seen_point {
+                return None;
+            }
+            seen_point = true;
+            s.push('.');
+        } else if (c == '-' || c == '\u{2212}') && i == 0 {
+            s.push('-');
+        } else if c == '+' && i == 0 {
+        } else if c.is_ascii_digit() {
+            s.push(c);
+        } else {
+            return None;
+        }
+    }
+    if !s.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+/// The first day of the week in `locale`'s calendars, counted in days after Monday: 0 is Monday,
+/// 5 is Saturday, 6 is Sunday.
+pub fn first_weekday(locale: &str) -> usize {
+    let region = locale.split(['-', '_']).nth(1).unwrap_or("").to_ascii_uppercase();
+    match (lang(locale), region.as_str()) {
+        ("en", "GB" | "IE" | "NZ" | "AU") => 0,
+        ("pt", "PT") => 0,
+        ("ar", "MA" | "TN" | "DZ") => 0,
+        ("en" | "ja" | "ko" | "he" | "pt" | "hi", _) => 6,
+        ("ar" | "fa", _) => 5,
+        _ => 0,
+    }
+}
+
+/// The twelve month names of `locale`, January first, as they stand alone in a calendar heading.
+/// Locales without names here get English ones.
+pub fn month_names(locale: &str) -> [&'static str; 12] {
+    match lang(locale) {
+        "ru" => ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"],
+        "uk" => [
+            "Січень",
+            "Лютий",
+            "Березень",
+            "Квітень",
+            "Травень",
+            "Червень",
+            "Липень",
+            "Серпень",
+            "Вересень",
+            "Жовтень",
+            "Листопад",
+            "Грудень",
+        ],
+        "de" => ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
+        "fr" => ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+        "es" => {
+            ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+        }
+        "ar" => ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"],
+        "he" => ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"],
+        _ => ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+    }
+}
+
+/// Short weekday names of `locale` for calendar column headers, Monday first.
+/// Locales without names here get English ones.
+pub fn weekday_names(locale: &str) -> [&'static str; 7] {
+    match lang(locale) {
+        "ru" => ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
+        "uk" => ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"],
+        "de" => ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+        "fr" => ["lu", "ma", "me", "je", "ve", "sa", "di"],
+        "es" => ["lu", "ma", "mi", "ju", "vi", "sá", "do"],
+        "ar" => ["ن", "ث", "ر", "خ", "ج", "س", "ح"],
+        "he" => ["ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳", "א׳"],
+        _ => ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+    }
+}

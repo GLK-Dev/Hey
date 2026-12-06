@@ -1,18 +1,32 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
-//! Widget showcase: tabs, buttons, input, selection, progress. State lives in `Model`.
+//! Widget showcase: tabs, buttons, input, selection, progress, data, commands and values.
+//! State lives in `Model`.
 
 use hey_core::{Callback, Insets};
-use hey_layout::Style;
+use hey_layout::{Axis, Style};
 use hey_materials::{GlassPanel, MaterialPreset};
 use hey_shell::{App, Command};
 use hey_style::Variant;
 use hey_widgets::{
-    Button, Checkbox, Dropdown, Label, List, ProgressBar, Radio, RadioGroup, Slider, Tabs, TextArea, TextInput, Toggle, View,
+    Button, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, Dropdown, Label, List, MenuBar, MenuItem, NumberInput,
+    ProgressBar, Radio, RadioGroup, Slider, SortOrder, Splitter, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent,
+    TreeItem, TreeView, View,
 };
 use std::{cell::Cell, rc::Rc};
 
-const TABS: [&str; 5] = ["Buttons", "Input", "Selection", "Progress", "Optics"];
+const TABS: [&str; 8] = ["Buttons", "Input", "Selection", "Progress", "Data", "Commands", "Values", "Optics"];
+/// Planets: name, mean radius in km, moons.
+const PLANETS: [(&str, u32, u32); 8] = [
+    ("Mercury", 2440, 0),
+    ("Venus", 6052, 0),
+    ("Earth", 6371, 1),
+    ("Mars", 3390, 2),
+    ("Jupiter", 69911, 95),
+    ("Saturn", 58232, 146),
+    ("Uranus", 25362, 28),
+    ("Neptune", 24622, 16),
+];
 const FRUITS: [&str; 4] = ["Apple", "Pear", "Plum", "Cherry"];
 
 #[derive(Debug)]
@@ -27,6 +41,12 @@ enum Msg {
     Slide(f32),
     Pick(usize),
     Select(usize),
+    Tree(TreeEvent),
+    Table(TableEvent),
+    Split(f32),
+    Command(&'static str),
+    Number(f64),
+    Date(Date),
 }
 
 struct Model {
@@ -40,6 +60,13 @@ struct Model {
     slider: f32,
     pick: usize,
     selected: usize,
+    tree: String,
+    sort: Option<(usize, SortOrder)>,
+    planet: String,
+    split: f32,
+    command: String,
+    number: f64,
+    date: Date,
 }
 
 fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
@@ -54,6 +81,15 @@ fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
         Msg::Slide(v) => m.slider = v,
         Msg::Pick(i) => m.pick = i,
         Msg::Select(i) => m.selected = i,
+        Msg::Tree(TreeEvent::Select(id) | TreeEvent::Activate(id)) => m.tree = id,
+        Msg::Tree(_) => {}
+        Msg::Table(TableEvent::Sort(col, order)) => m.sort = Some((col, order)),
+        Msg::Table(TableEvent::Selection(rows)) => m.planet = rows.iter().map(|&i| planets(m.sort)[i].0).collect::<Vec<_>>().join(", "),
+        Msg::Table(_) => {}
+        Msg::Split(r) => m.split = r,
+        Msg::Command(c) => m.command = format!("Command: {c}"),
+        Msg::Number(v) => m.number = v,
+        Msg::Date(d) => m.date = d,
     }
     Command::none()
 }
@@ -64,6 +100,68 @@ fn label(key: &'static str, text: String) -> View<Msg> {
 
 fn button(label: &'static str, variant: Variant) -> View<Msg> {
     View::leaf(label, variant as u8, move |ui, p| Button::add(ui, p, label, variant, Callback::new(move |_| Msg::Clicked(label))))
+}
+
+/// The planets in the table's order.
+fn planets(sort: Option<(usize, SortOrder)>) -> Vec<(&'static str, u32, u32)> {
+    let mut rows = PLANETS.to_vec();
+    if let Some((col, order)) = sort {
+        rows.sort_by(|a, b| match col {
+            0 => a.0.cmp(b.0),
+            1 => a.1.cmp(&b.1),
+            _ => a.2.cmp(&b.2),
+        });
+        if order == SortOrder::Descending {
+            rows.reverse();
+        }
+    }
+    rows
+}
+
+fn command(label: &str, name: &'static str) -> MenuItem<Msg> {
+    MenuItem::callback(label, Callback::new(move |_| Msg::Command(name)))
+}
+
+fn commands() -> Vec<MenuItem<Msg>> {
+    vec![
+        command("&New", "new").shortcut("Ctrl+N"),
+        command("&Open…", "open").shortcut("Ctrl+O"),
+        command("&Save", "save").shortcut("Ctrl+S"),
+        MenuItem::separator(),
+        command("E&xport", "export").enabled(false),
+    ]
+}
+
+fn data_page(m: &Model) -> Vec<View<Msg>> {
+    let tree = TreeView::new(vec![
+        TreeItem::new("inner", "Inner planets")
+            .open()
+            .children(["Mercury", "Venus", "Earth", "Mars"].iter().map(|p| TreeItem::new(*p, *p)).collect()),
+        TreeItem::new("outer", "Outer planets").children(vec![
+            TreeItem::new("giants", "Gas giants").children(vec![TreeItem::new("Jupiter", "Jupiter"), TreeItem::new("Saturn", "Saturn")]),
+            TreeItem::new("ice", "Ice giants").children(vec![TreeItem::new("Uranus", "Uranus"), TreeItem::new("Neptune", "Neptune")]),
+        ]),
+    ])
+    .label("Planets by kind")
+    .selected(m.tree.clone())
+    .rows_visible(8)
+    .style(Style::leaf().grow(1.0))
+    .view("tree", Callback::new(Msg::Tree));
+    let columns = vec![Column::new("Planet", 120.0), Column::new("Radius, km", 110.0).numeric(), Column::new("Moons", 80.0).numeric()];
+    let rows = planets(m.sort).into_iter().map(|(n, r, k)| TableRow::new(n, vec![n.to_string(), r.to_string(), k.to_string()])).collect();
+    let mut table = Table::new(columns, rows).label("Planets").rows_visible(8).style(Style::leaf().grow(1.0));
+    if let Some((col, order)) = m.sort {
+        table = table.sort(col, order);
+    }
+    vec![
+        Splitter::new(Axis::Row, m.split).label("Tree and table").style(Style::row().grow(1.0).height(260.0)).view(
+            "split",
+            vec![tree],
+            vec![table.view("table", Callback::new(Msg::Table))],
+            Callback::new(Msg::Split),
+        ),
+        label("data-sel", format!("Tree: {}; table: {}", m.tree, m.planet)),
+    ]
 }
 
 fn page(m: &Model) -> Vec<View<Msg>> {
@@ -113,6 +211,23 @@ fn page(m: &Model) -> Vec<View<Msg>> {
                 label("val", format!("Value: {v:.0}%")),
             ]
         }
+        4 => data_page(m),
+        5 => vec![
+            MenuBar::new().menu("&File", commands()).menu("&Edit", vec![command("&Undo", "undo").shortcut("Ctrl+Z")]).view("menubar"),
+            CommandPalette::new(commands()).view("palette"),
+            ContextMenu::view(
+                "region",
+                Style::column().padding(Insets::all(16.0)),
+                vec![command("&Copy", "copy"), command("&Paste", "paste")],
+                vec![label("hint", "Right-click here, press Alt or F10 for the menu, Ctrl+Shift+P or F1 for the palette".into())],
+            ),
+            label("command", m.command.clone()),
+        ],
+        6 => vec![
+            NumberInput::new(m.number).range(0.0, 1000.0).step(0.5).decimals(1).label("Amount").view("number", Callback::new(Msg::Number)),
+            DatePicker::new(m.date).label("Date").view("date", Callback::new(Msg::Date)),
+            label("values", format!("Amount: {}, date: {}", m.number, m.date)),
+        ],
         _ => vec![
             View::container(
                 "optics-row-1",
@@ -183,6 +298,13 @@ fn main() {
         slider: 40.0,
         pick: 0,
         selected: 0,
+        tree: "Earth".into(),
+        sort: None,
+        planet: String::new(),
+        split: 0.4,
+        command: "Command: none yet".into(),
+        number: 12.5,
+        date: Date::new(2026, 12, 3).unwrap_or(Date::from_days_since_epoch(0)),
     };
     if let Err(e) = App::new(model).update(update).view(view).font(font).title("Hey — gallery").run() {
         eprintln!("error: {e}");

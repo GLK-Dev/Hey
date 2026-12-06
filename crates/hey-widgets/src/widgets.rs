@@ -411,21 +411,31 @@ impl<Msg: 'static> TextInput<Msg> {
             let h = layout(&env.fonts, "Ag", &text_style(&env, None, false)).height.ceil();
             Size::new(env.theme.space(width), h + 2.0 * env.theme.space(7.0))
         };
-        let w = TextInput {
+        let w = TextInput { on_submit, ..Self::bare(text, on_change) };
+        ui.add_widget(parent, Style::leaf(), w, measure_fn)
+    }
+
+    /// A bare editor for composite widgets: they read its text instead of its messages.
+    pub(crate) fn bare(text: &str, on_change: Callback<Msg, String>) -> Self {
+        TextInput {
             edit: TextEditState::new(text),
             clipboard: SharedClipboard,
             on_change,
-            on_submit,
+            on_submit: None,
             scroll: Cell::new(0.0),
             follow: Cell::new(true),
             preedit: String::new(),
             caret_rect: Cell::new(None),
-        };
-        ui.add_widget(parent, Style::leaf(), w, measure_fn)
+        }
     }
 
     fn pad(env: &Env) -> f32 {
         env.theme.space(10.0)
+    }
+
+    /// The text being edited.
+    pub(crate) fn value(&self) -> &str {
+        self.edit.text()
     }
 
     fn x_of(&self, env: &Env, byte: usize) -> f32 {

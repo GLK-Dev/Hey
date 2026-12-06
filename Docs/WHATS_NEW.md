@@ -1,5 +1,11 @@
 # What's new
 
+## Unreleased (0.3.1)
+
+- **Widgets for real applications.** `Table` (sorting, resizable columns, keyed multi-select), `TreeView` (lazy children), `MenuBar` and `ContextMenu` with mnemonics and accelerators, `CommandPalette` (Ctrl+Shift+P, fuzzy search), `Splitter`, `NumberInput` (locale-aware) and `DatePicker`. Each one has an accessibility role, mirrors in right-to-left layouts, passes `Harness::audit` and has a gallery screen and a [cookbook](COOKBOOK.md) recipe.
+- **`examples/explorer`.** A file browser built only from library widgets. Its tests check the accessibility and layout audits at 100–200 % text scale in both directions.
+- **Bigger check boxes.** `Checkbox`, `Radio` and `Toggle` rows are at least 24 px high, the minimum pointer target.
+
 ## 0.3.0 (2026-12-02)
 
 - **Linux appearance.** High contrast and reduced motion come from the XDG desktop portal, with GNOME settings as the fallback.

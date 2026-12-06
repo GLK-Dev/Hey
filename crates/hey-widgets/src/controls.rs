@@ -15,11 +15,14 @@ fn box_size(env: &Env) -> f32 {
     (env.font_px * 1.2).round()
 }
 
+/// Smallest pointer target, in logical px (WCAG 2.5.8): the row grows to it even when the text is smaller.
+const MIN_TARGET: f32 = 24.0;
+
 /// Label to the right of an icon; returns the size of the whole "icon + label" row.
 fn measure_row(env: &Env, label: &str, icon_w: f32) -> Size {
     let l = layout(&env.fonts, label, &text_style(env, None, false));
     let gap = if label.is_empty() { 0.0 } else { env.theme.space(8.0) };
-    Size::new(icon_w + gap + l.width.ceil(), l.height.ceil().max(box_size(env)))
+    Size::new((icon_w + gap + l.width.ceil()).max(MIN_TARGET), l.height.ceil().max(box_size(env)).max(MIN_TARGET))
 }
 
 fn paint_label(env: &Env, rect: Rect, label: &str, icon_w: f32, state: WidgetState, out: &mut DisplayList) {

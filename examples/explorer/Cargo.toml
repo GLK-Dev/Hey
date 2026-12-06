@@ -1,0 +1,18 @@
+[package]
+name = "explorer"
+version = "0.3.0"
+edition = "2021"
+publish = false
+description = "A file browser built only from Hey's library widgets"
+
+[dependencies]
+hey-core = { path = "../../crates/hey-core" }
+hey-i18n = { path = "../../crates/hey-i18n" }
+hey-layout = { path = "../../crates/hey-layout" }
+hey-shell = { path = "../../crates/hey-shell" }
+hey-style = { path = "../../crates/hey-style" }
+hey-text = { path = "../../crates/hey-text" }
+hey-widgets = { path = "../../crates/hey-widgets" }
+
+[dev-dependencies]
+hey-test = { path = "../../crates/hey-test" }

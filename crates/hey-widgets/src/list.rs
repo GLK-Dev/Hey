@@ -9,17 +9,17 @@ use hey_draw::{Border, DisplayList, DrawCmd};
 use hey_layout::Style;
 use hey_style::WidgetState;
 use hey_text::layout;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 /// List of rows with single selection: wheel scrolling, arrows/Home/End/PageUp/PageDown,
 /// click to select. Only visible rows are drawn. Selection is a `Callback<Msg, usize>`. When the
 /// selection changes, the highlight moves in the theme's select style (`Theme::highlight.select`).
 pub struct List<Msg> {
-    items: Vec<String>,
-    /// Stable identity of each row (the row index for unkeyed lists).
-    keys: Vec<u64>,
+    items: Items,
     selected: Option<usize>,
     on_select: Callback<Msg, usize>,
     scroll: Cell<f32>,
@@ -28,6 +28,54 @@ pub struct List<Msg> {
     row_h: Cell<f32>,
     view_h: Cell<f32>,
     fx: SelectFx,
+}
+
+/// Where the rows come from: stored strings, or a function asked only for the rows on screen.
+enum Items {
+    Owned {
+        items: Vec<String>,
+        /// Stable identity of each row (the row index for unkeyed lists).
+        keys: Vec<u64>,
+    },
+    Lazy {
+        count: usize,
+        get: Rc<dyn Fn(usize) -> String>,
+    },
+}
+
+impl Items {
+    fn len(&self) -> usize {
+        match self {
+            Items::Owned { items, .. } => items.len(),
+            Items::Lazy { count, .. } => *count,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn get(&self, i: usize) -> Option<Cow<'_, str>> {
+        match self {
+            Items::Owned { items, .. } => items.get(i).map(|s| Cow::Borrowed(s.as_str())),
+            Items::Lazy { count, get } => (i < *count).then(|| Cow::Owned(get(i))),
+        }
+    }
+
+    /// Lazy rows are identified by their index.
+    fn key(&self, i: usize) -> Option<u64> {
+        match self {
+            Items::Owned { keys, .. } => keys.get(i).copied(),
+            Items::Lazy { count, .. } => (i < *count).then_some(i as u64),
+        }
+    }
+
+    fn position(&self, key: u64) -> Option<usize> {
+        match self {
+            Items::Owned { keys, .. } => keys.iter().position(|x| *x == key),
+            Items::Lazy { count, .. } => usize::try_from(key).ok().filter(|i| i < count),
+        }
+    }
 }
 
 impl<Msg: 'static> List<Msg> {
@@ -59,6 +107,21 @@ impl<Msg: 'static> List<Msg> {
         Self::build(ui, parent, items, keys, width, rows, on_select)
     }
 
+    /// A list of `count` rows that are produced on demand: `row(i)` is called only for the rows on screen,
+    /// so a million rows cost no memory. Rows are identified by their index, so after a rebuild the
+    /// selection stays at the same index.
+    pub fn add_lazy(
+        ui: &mut Ui<Msg>,
+        parent: NodeId,
+        count: usize,
+        row: impl Fn(usize) -> String + 'static,
+        width: f32,
+        rows: usize,
+        on_select: Callback<Msg, usize>,
+    ) -> NodeId {
+        Self::build_items(ui, parent, Items::Lazy { count, get: Rc::new(row) }, width, rows, on_select)
+    }
+
     fn build(
         ui: &mut Ui<Msg>,
         parent: NodeId,
@@ -68,12 +131,15 @@ impl<Msg: 'static> List<Msg> {
         rows: usize,
         on_select: Callback<Msg, usize>,
     ) -> NodeId {
+        Self::build_items(ui, parent, Items::Owned { items, keys }, width, rows, on_select)
+    }
+
+    fn build_items(ui: &mut Ui<Msg>, parent: NodeId, items: Items, width: f32, rows: usize, on_select: Callback<Msg, usize>) -> NodeId {
         let env = ui.env.clone();
         let row_h = Self::row_height(&env);
         let h = row_h * rows as f32 + 2.0;
         let w = List {
             items,
-            keys,
             selected: None,
             on_select,
             scroll: Cell::new(0.0),
@@ -104,22 +170,22 @@ impl<Msg: 'static> List<Msg> {
 
 impl<Msg: 'static> Widget<Msg> for List<Msg> {
     fn save_state(&self) -> Option<Box<dyn std::any::Any>> {
-        let key = self.selected.and_then(|i| self.keys.get(i).copied());
-        Some(Box::new((key, self.scroll.get(), self.fx.save(|i| self.keys.get(i).copied()))))
+        let key = self.selected.and_then(|i| self.items.key(i));
+        Some(Box::new((key, self.scroll.get(), self.fx.save(|i| self.items.key(i)))))
     }
 
     fn load_state(&mut self, state: Box<dyn std::any::Any>) {
         if let Ok(s) = state.downcast::<(Option<u64>, f32, FxState<u64>)>() {
             let (key, scroll, fx) = *s;
-            self.fx.load(fx, |k| self.keys.iter().position(|x| *x == k));
-            self.selected = key.and_then(|k| self.keys.iter().position(|x| *x == k));
+            self.fx.load(fx, |k| self.items.position(k));
+            self.selected = key.and_then(|k| self.items.position(k));
             self.scroll.set(scroll.clamp(0.0, self.max_scroll()));
             self.follow.set(false);
         }
     }
 
     fn a11y(&self) -> Option<A11y> {
-        Some(A11y::new(Role::List, "").value(self.selected.and_then(|i| self.items.get(i).cloned()).unwrap_or_default()))
+        Some(A11y::new(Role::List, "").value(self.selected.and_then(|i| self.items.get(i)).map(Cow::into_owned).unwrap_or_default()))
     }
     fn paint(&self, env: &Env, rect: Rect, state: WidgetState, out: &mut DisplayList) {
         let t = &env.theme;
@@ -167,9 +233,10 @@ impl<Msg: 'static> Widget<Msg> for List<Msg> {
         let last = (((sc + view_h) / rh).ceil() as usize).min(self.items.len());
         let color = if state.disabled() { p.text_disabled } else { p.text };
         let pad = t.space(10.0);
-        for (i, item) in self.items.iter().enumerate().take(last).skip(first) {
+        for i in first..last {
+            let Some(item) = self.items.get(i) else { break };
             let y = clip.y + i as f32 * rh - sc;
-            let l = layout(&env.fonts, item, &text_style(env, None, false));
+            let l = layout(&env.fonts, &item, &text_style(env, None, false));
             let origin = Point::new(clip.x + pad, y + (rh - l.height) / 2.0);
             for run in l.to_runs(origin, color) {
                 out.push(DrawCmd::Text(run));
@@ -203,8 +270,9 @@ impl<Msg: 'static> Widget<Msg> for List<Msg> {
         self.scroll.set(new);
         new != old
     }
-    fn key(&mut self, code: &str, _mods: Modifiers, sink: &MsgSink<Msg>) -> bool {
-        if self.items.is_empty() {
+    fn key(&mut self, code: &str, mods: Modifiers, sink: &MsgSink<Msg>) -> bool {
+        // Alt combinations belong to menus and app shortcuts.
+        if mods.alt || self.items.is_empty() {
             return false;
         }
         let last = self.items.len() - 1;

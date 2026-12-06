@@ -31,8 +31,12 @@ pub struct Env {
     /// UI direction (see [`Ui::set_direction`]): wrapped text aligns to the right in `Rtl` and
     /// controls that draw their parts by hand (check boxes, switches, sliders) mirror them.
     pub direction: Direction,
+    /// BCP 47 locale for numbers and dates in widgets (see [`Ui::set_locale`]); `"en-US"` by default.
+    pub locale: String,
     /// Animation clock in ms, advanced only by [`Ui::tick`] so frames stay reproducible.
     clock: Cell<f64>,
+    /// Modifier keys held as of the last key event.
+    mods: Cell<Modifiers>,
 }
 
 impl Env {
@@ -40,6 +44,12 @@ impl Env {
     /// (indeterminate progress) derive their phase from it, so a frame depends only on the ticks.
     pub fn clock_ms(&self) -> f64 {
         self.clock.get()
+    }
+
+    /// Modifier keys held as of the last key event: pointer handlers use it for Ctrl+click and
+    /// Shift+click.
+    pub fn modifiers(&self) -> Modifiers {
+        self.mods.get()
     }
 
     /// True if the UI runs right to left.
@@ -126,6 +136,25 @@ pub trait Widget<Msg> {
     }
     /// Restores state saved by [`save_state`](Widget::save_state) after a rebuild.
     fn load_state(&mut self, _state: Box<dyn Any>) {}
+    /// Part of `rect` that gets the focus ring and the hover effect (the gutter of a splitter);
+    /// the whole rect by default.
+    fn focus_rect(&self, rect: Rect) -> Rect {
+        rect
+    }
+    /// Window-wide key that the focused widget did not handle (accelerators such as Ctrl+S,
+    /// Alt+letter mnemonics, Ctrl+Shift+P). Every enabled widget is asked in tree order until one
+    /// returns `true`. A lone tap of Alt arrives as the code `"Alt"`.
+    fn shortcut(&mut self, _env: &Env, _rect: Rect, _code: &str, _mods: Modifiers, _sink: &MsgSink<Msg>) -> bool {
+        false
+    }
+    /// Context menu request: a right click at `pos`, or Shift+F10 / the Menu key on the focused
+    /// widget (then `pos` is near its top start corner). The widget under the pointer is asked
+    /// first, then its ancestors, until one returns `true`.
+    fn context_menu(&mut self, _env: &Env, _rect: Rect, _pos: Point, _sink: &MsgSink<Msg>) -> bool {
+        false
+    }
+    /// Keyboard focus moved to (`true`) or away from (`false`) the widget.
+    fn focus_changed(&mut self, _focused: bool, _sink: &MsgSink<Msg>) {}
 }
 
 /// Overlay kind: popup (closes on outside click), modal
@@ -246,6 +275,12 @@ pub struct Ui<Msg> {
     hover_fx: Option<(NodeId, f32)>,
     /// Focused node and ms since it gained focus (drives the focus ring entrance).
     focus_fx: Option<(NodeId, f32)>,
+    /// Alt went down with no overlay open and nothing else happened since: its release is a tap.
+    alt_tap: bool,
+    /// A shortcut took the last key or it opened or closed an overlay: its text is not typed.
+    eat_text: bool,
+    /// A shortcut handled the current event.
+    shortcut_hit: bool,
 }
 
 /// Timings and counts of the last [`Ui::paint`], for diagnostics overlays and logs.
@@ -283,7 +318,17 @@ impl<Msg: 'static> Ui<Msg> {
         let font_px = theme.font_px();
         Ui {
             tree: LayoutTree::new(Style::column()),
-            env: Rc::new(Env { theme, fonts, chain, font_px, icons: RefCell::default(), direction: Direction::Ltr, clock: Cell::new(0.0) }),
+            env: Rc::new(Env {
+                theme,
+                fonts,
+                chain,
+                font_px,
+                icons: RefCell::default(),
+                direction: Direction::Ltr,
+                locale: "en-US".to_string(),
+                clock: Cell::new(0.0),
+                mods: Cell::new(Modifiers::default()),
+            }),
             sink,
             nodes: HashMap::new(),
             keys: HashMap::new(),
@@ -309,6 +354,9 @@ impl<Msg: 'static> Ui<Msg> {
             stats: FrameStats::default(),
             hover_fx: None,
             focus_fx: None,
+            alt_tap: false,
+            eat_text: false,
+            shortcut_hit: false,
             queue: Overlays(Rc::new(RefCell::new(Queue { next: 0, open: Vec::new(), close: Vec::new(), viewport: Size::new(0.0, 0.0) }))),
         }
     }
@@ -320,12 +368,12 @@ impl<Msg: 'static> Ui<Msg> {
         if font_px != self.env.font_px || theme.scale() != self.env.theme.scale() {
             self.theme_gen += 1;
         }
-        self.rebuild_env(theme, font_px, self.env.direction);
+        self.rebuild_env(theme, font_px, self.env.direction, self.env.locale.clone());
         // Sizes depend on the theme (density, text scale): measure again.
         self.tree.invalidate();
     }
 
-    fn rebuild_env(&mut self, theme: Theme, font_px: f32, direction: Direction) {
+    fn rebuild_env(&mut self, theme: Theme, font_px: f32, direction: Direction, locale: String) {
         let icons = self.env.icons.take();
         self.env = Rc::new(Env {
             theme,
@@ -334,8 +382,26 @@ impl<Msg: 'static> Ui<Msg> {
             font_px,
             icons: RefCell::new(icons),
             direction,
+            locale,
             clock: Cell::new(self.env.clock.get()),
+            mods: Cell::new(self.env.mods.get()),
         });
+    }
+
+    /// Sets the locale (BCP 47, such as `"de-DE"`) that widgets format numbers and dates with
+    /// ([`NumberInput`](crate::NumberInput), [`DatePicker`](crate::DatePicker)). Views built by
+    /// [`Ui::reconcile`] are rebuilt so they pick it up.
+    pub fn set_locale(&mut self, locale: &str) {
+        if locale != self.env.locale {
+            self.theme_gen += 1;
+            self.rebuild_env(self.env.theme.clone(), self.env.font_px, self.env.direction, locale.to_string());
+            self.tree.invalidate();
+        }
+    }
+
+    /// Current locale (see [`Ui::set_locale`]).
+    pub fn locale(&self) -> &str {
+        &self.env.locale
     }
 
     /// Sets the UI direction. In [`Direction::Rtl`] every container is mirrored (rows run right to
@@ -344,7 +410,7 @@ impl<Msg: 'static> Ui<Msg> {
     /// with [`Style::direction`]. Map the locale with `hey_i18n::Localizer::direction()`.
     pub fn set_direction(&mut self, direction: Direction) {
         if direction != self.env.direction {
-            self.rebuild_env(self.env.theme.clone(), self.env.font_px, direction);
+            self.rebuild_env(self.env.theme.clone(), self.env.font_px, direction, self.env.locale.clone());
             self.tree.set_direction(direction);
         }
     }
@@ -443,6 +509,13 @@ impl<Msg: 'static> Ui<Msg> {
                 }
                 true
             }
+            // Another button outside a popup closes it and still reaches the UI below (a right
+            // click elsewhere opens that place's context menu); inside an overlay it does nothing.
+            UiEvent::PointerDown { pos, .. } if o.kind == OverlayKind::Popup && !rect.contains(*pos) => {
+                self.overlays.remove(idx);
+                return None;
+            }
+            UiEvent::PointerDown { .. } | UiEvent::PointerUp { .. } => true,
             UiEvent::KeyDown { code, mods } => {
                 if code == "Escape" {
                     self.overlays.remove(idx);
@@ -482,8 +555,12 @@ impl<Msg: 'static> Ui<Msg> {
 
     /// Container with a widget (no own measurement): size comes from the style and children.
     pub fn add_container_widget(&mut self, parent: NodeId, style: Style, widget: impl Widget<Msg> + 'static) -> NodeId {
+        self.add_container_boxed(parent, style, Box::new(widget))
+    }
+
+    pub(crate) fn add_container_boxed(&mut self, parent: NodeId, style: Style, widget: Box<dyn Widget<Msg>>) -> NodeId {
         let id = self.tree.add(parent, style).expect("parent exists");
-        self.nodes.insert(id, Node { widget: Box::new(widget), disabled: false });
+        self.nodes.insert(id, Node { widget, disabled: false });
         id
     }
 
@@ -581,6 +658,14 @@ impl<Msg: 'static> Ui<Msg> {
     }
     /// Programmatically focuses a focusable, enabled widget (within the trap, if one is set).
     pub fn focus(&mut self, id: NodeId) -> bool {
+        let prev = self.focus;
+        let ok = self.focus_quiet(id);
+        self.notify_focus(prev);
+        ok
+    }
+
+    /// Focuses `id` without telling the widgets (a rebuilt widget takes over its predecessor's focus).
+    pub(crate) fn focus_quiet(&mut self, id: NodeId) -> bool {
         if self.focus_order().contains(&id) {
             self.focus = Some(id);
             true
@@ -591,7 +676,20 @@ impl<Msg: 'static> Ui<Msg> {
 
     /// Removes keyboard focus.
     pub fn blur(&mut self) {
-        self.focus = None;
+        let prev = self.focus.take();
+        self.notify_focus(prev);
+    }
+
+    /// Calls [`Widget::focus_changed`] on the widgets that lost and gained focus since `prev`.
+    fn notify_focus(&mut self, prev: Option<NodeId>) {
+        if prev == self.focus {
+            return;
+        }
+        for (id, focused) in [(prev, false), (self.focus, true)] {
+            if let Some(n) = id.and_then(|id| self.nodes.get_mut(&id)) {
+                n.widget.focus_changed(focused, &self.sink);
+            }
+        }
     }
 
     /// Focus trap: Tab/Shift+Tab and clicks focus only widgets of the `scope` subtree.
@@ -723,8 +821,16 @@ impl<Msg: 'static> Ui<Msg> {
     }
 
     pub(crate) fn replace_widget(&mut self, id: NodeId, widget: impl Widget<Msg> + 'static) {
+        self.replace_boxed(id, Box::new(widget));
+    }
+
+    /// Swaps the widget of `id`, carrying its [`Widget::save_state`] over to the new one.
+    pub(crate) fn replace_boxed(&mut self, id: NodeId, mut widget: Box<dyn Widget<Msg>>) {
         if let Some(n) = self.nodes.get_mut(&id) {
-            n.widget = Box::new(widget);
+            if let Some(st) = n.widget.save_state() {
+                widget.load_state(st);
+            }
+            n.widget = widget;
         }
     }
 
@@ -896,11 +1002,105 @@ impl<Msg: 'static> Ui<Msg> {
         }
         let converted = self.to_logical(ev);
         let ev = converted.as_ref().unwrap_or(ev);
+        let prev = self.focus;
+        self.track_mods(ev);
+        let tap = self.track_alt(ev);
+        if matches!(ev, UiEvent::Text(_)) && std::mem::take(&mut self.eat_text) {
+            return false;
+        }
+        let key_down = matches!(ev, UiEvent::KeyDown { .. });
+        let overlays = self.overlays.len();
+        self.shortcut_hit = false;
         let r = match self.event_overlay(ev) {
             Some(r) => r,
             None => self.event_tree(ev),
         };
-        self.apply_queue() | r
+        let r = r | (tap && self.shortcut("Alt", Modifiers::default()));
+        self.notify_focus(prev);
+        let changed = self.apply_queue();
+        if key_down {
+            // Alt+F opening a menu, or a menu letter choosing an item, must not also type the
+            // letter into the field below.
+            self.eat_text = self.shortcut_hit || changed || overlays != self.overlays.len();
+        }
+        changed | r
+    }
+
+    /// Keeps [`Env::modifiers`] current. The event's own flags may lag behind the modifier key
+    /// itself, so a modifier key sets or clears its flag directly.
+    fn track_mods(&self, ev: &UiEvent) {
+        let (code, mut m, down) = match ev {
+            UiEvent::KeyDown { code, mods } => (code, *mods, true),
+            UiEvent::KeyUp { code, mods } => (code, *mods, false),
+            _ => return,
+        };
+        match code.as_str() {
+            "Control" => m.ctrl = down,
+            "Shift" => m.shift = down,
+            "Alt" => m.alt = down,
+            "Super" | "Meta" => m.logo = down,
+            _ => {}
+        }
+        self.env.mods.set(m);
+    }
+
+    /// Follows Alt: `true` when this event releases an Alt that was pressed and released alone.
+    fn track_alt(&mut self, ev: &UiEvent) -> bool {
+        match ev {
+            UiEvent::KeyDown { code, .. } => {
+                self.alt_tap = code == "Alt" && self.top_interactive().is_none();
+                false
+            }
+            UiEvent::KeyUp { code, .. } if code == "Alt" => std::mem::take(&mut self.alt_tap),
+            UiEvent::PointerDown { .. } | UiEvent::Wheel { .. } | UiEvent::Text(_) => {
+                self.alt_tap = false;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Offers a key nobody focused handled to every enabled widget in tree order (see [`Widget::shortcut`]).
+    fn shortcut(&mut self, code: &str, mods: Modifiers) -> bool {
+        let env = self.env.clone();
+        let mut stack = vec![self.trap.unwrap_or_else(|| self.tree.root())];
+        while let Some(id) = stack.pop() {
+            let rect = self.tree.rect(id);
+            if let Some(n) = self.nodes.get_mut(&id) {
+                if !n.disabled && n.widget.shortcut(&env, rect, code, mods, &self.sink) {
+                    self.shortcut_hit = true;
+                    return true;
+                }
+            }
+            stack.extend(self.tree.children(id).iter().rev().copied());
+        }
+        false
+    }
+
+    /// Asks `id` and then its ancestors for a context menu at `pos` (see [`Widget::context_menu`]).
+    fn context_menu(&mut self, id: NodeId, pos: Point) -> bool {
+        let env = self.env.clone();
+        let mut cur = Some(id);
+        while let Some(id) = cur {
+            let rect = self.tree.rect(id);
+            if let Some(n) = self.nodes.get_mut(&id) {
+                if !n.disabled && n.widget.context_menu(&env, rect, pos, &self.sink) {
+                    return true;
+                }
+            }
+            cur = self.tree.parent(id);
+        }
+        false
+    }
+
+    /// Context menu for the focused widget from the keyboard (Shift+F10, the Menu key).
+    fn context_menu_key(&mut self) -> bool {
+        let Some(f) = self.focus else { return false };
+        let Some(n) = self.nodes.get(&f) else { return false };
+        let r = n.widget.focus_rect(self.tree.rect(f));
+        let dx = r.w.min(16.0);
+        let x = if self.env.rtl() { r.x + r.w - dx } else { r.x + dx };
+        self.context_menu(f, Point::new(x, r.y + r.h.min(16.0)))
     }
 
     fn event_tree(&mut self, ev: &UiEvent) -> bool {
@@ -986,15 +1186,27 @@ impl<Msg: 'static> Ui<Msg> {
                     true
                 }
                 c if self.focus.is_some_and(|f| self.key_to(f, c, *mods)) => true,
-                "Enter" | " " => match self.focus {
-                    Some(f) => {
+                "Enter" | " " if self.focus.is_some() && !mods.ctrl && !mods.alt => {
+                    if let Some(f) = self.focus {
                         self.activate(f);
-                        true
                     }
-                    None => false,
-                },
-                _ => false,
+                    true
+                }
+                "ContextMenu" if self.context_menu_key() => true,
+                "F10" if mods.shift && self.context_menu_key() => true,
+                // A modifier on its own is not a shortcut (a lone Alt tap is, on release).
+                "Alt" | "AltGraph" | "Control" | "Shift" | "Super" | "Meta" => false,
+                c => self.shortcut(c, *mods),
             },
+            UiEvent::PointerDown { pos, button: MouseButton::Right } => {
+                let Some(hit) = self.tree.hit_test(*pos) else { return false };
+                self.set_hover(Some(hit));
+                if self.enabled(hit) && self.nodes[&hit].widget.focusable() && (self.trap.is_none() || self.focus_order().contains(&hit)) {
+                    self.focus = Some(hit);
+                }
+                self.context_menu(hit, *pos);
+                true
+            }
             UiEvent::Preedit(t) => match self.focus {
                 Some(f) => match self.nodes.get_mut(&f) {
                     Some(n) if !n.disabled => n.widget.preedit(t),
@@ -1116,9 +1328,10 @@ impl<Msg: 'static> Ui<Msg> {
                 let st = self.state_of(id);
                 self.track_state(id, st);
                 let n = &self.nodes[&id];
+                let ring = n.widget.focus_rect(rect);
                 let hover_fx = self.hover_fx.filter(|&(h, _)| h == id).map(|(_, e)| e);
                 if let Some(e) = hover_fx {
-                    self.paint_hover(rect, e, true, &mut out);
+                    self.paint_hover(ring, e, true, &mut out);
                 }
                 match self.fades.get(&id) {
                     Some(f) => {
@@ -1132,11 +1345,11 @@ impl<Msg: 'static> Ui<Msg> {
                     None => n.widget.paint(&self.env, rect, st, &mut out),
                 }
                 if let Some(e) = hover_fx {
-                    self.paint_hover(rect, e, false, &mut out);
+                    self.paint_hover(ring, e, false, &mut out);
                 }
                 if st.focused() {
                     let e = self.focus_fx.filter(|&(f, _)| f == id).map_or(f32::INFINITY, |(_, e)| e);
-                    self.paint_focus(rect, e, &mut out);
+                    self.paint_focus(ring, e, &mut out);
                 }
             }
             if self.tree.style(id).is_some_and(|s| s.clip) {

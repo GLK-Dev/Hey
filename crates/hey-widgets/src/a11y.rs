@@ -45,6 +45,20 @@ pub enum Role {
     Dialog,
     /// Status message announced without taking focus (a toast).
     Status,
+    /// Data table with a header row (the value names the current row).
+    Table,
+    /// Hierarchical list (the value names the current item and its level).
+    Tree,
+    /// Application menu bar.
+    MenuBar,
+    /// Item of a menu or a menu bar.
+    MenuItem,
+    /// Draggable divider between two panes (range: the first pane's share in percent).
+    Splitter,
+    /// Number field with step buttons (range: min, max, current).
+    SpinButton,
+    /// Date field with a calendar.
+    DateInput,
 }
 
 /// What a widget exposes to assistive technology.

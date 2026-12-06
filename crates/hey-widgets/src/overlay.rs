@@ -11,11 +11,11 @@ use hey_text::layout;
 use std::cell::Cell;
 use std::rc::Rc;
 
-fn row_height(env: &Env) -> f32 {
+pub(crate) fn row_height(env: &Env) -> f32 {
     (layout(&env.fonts, "Ag", &text_style(env, None, false)).height + 2.0 * env.theme.space(4.0)).ceil()
 }
 
-fn text_width(env: &Env, s: &str) -> f32 {
+pub(crate) fn text_width(env: &Env, s: &str) -> f32 {
     layout(&env.fonts, s, &text_style(env, None, false)).width.ceil()
 }
 

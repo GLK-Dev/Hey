@@ -5,12 +5,26 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 ## [Unreleased]
 
 ### Fixed
+- `Checkbox`, `Radio` and `Toggle` rows were about 17 px high, below the 24 px pointer target that `Harness::audit` requires. They now measure at least 24×24 logical px.
 - Edit shortcuts (Ctrl+A, C, X, V, Z, Y) did nothing on non-Latin keyboard layouts such as Russian: the shell named keys by their layout character (Ctrl+ф). With Ctrl or Logo held, a key whose character is not ASCII is now named by its physical letter or digit; Latin layouts such as AZERTY keep their logical keys.
 
 ### Changed
+- `List` ignores keys pressed with Alt, as the new `Table`, `TreeView` and `Splitter` do. Alt combinations reach menu and app shortcuts even while the list has focus.
 - Faster cold start with the default renderer choice: a window opens on the CPU renderer and the GPU renderer is built on a background thread, then takes over (first frame about 40 ms instead of about 500 ms on Windows). If the background renderer cannot present to the window, the shell creates a window renderer as before. `HEY_RENDERER=gpu` and `HEY_HDR=1` keep creating the GPU renderer up front.
 
 ### Added
+- `List::add_lazy(ui, parent, count, row_fn, width, rows, on_select)`: a list whose rows are produced on demand; only the rows on screen are read. Rows are identified by index.
+- `Table::lazy(columns, count, revision, row_fn)`: a table whose rows are produced on demand. Only the rows on screen are read, and the view is rebuilt only when `count` or `revision` changes, so a million rows cost no memory and no hashing.
+- `Table`: a virtualised grid with a header row, click and keyboard sorting (`TableEvent::Sort`, with the app doing the sorting), resizable columns (drag, or Ctrl+Left/Right), numeric columns, keyed rows that keep the selection across rebuilds, multi-select (Ctrl, Shift, Ctrl+A), type-ahead and `TableEvent::Activate`. It is mirrored in right-to-left layouts.
+- `TreeView` and `TreeItem`: keyed items, expand and collapse, children loaded on demand (`TreeItem::lazy` and `TreeEvent::Expand`), type-ahead, and arrow keys that swap in right-to-left layouts. Expand state and selection survive rebuilds. When `TreeView::selected` changes, the selection moves and the item's ancestors expand.
+- `MenuBar`, `ContextMenu` and `MenuItem`: Alt mnemonics (`&File`), Alt or F10 to enter the bar, accelerators (`Shortcut::parse("Ctrl+Shift+C")`) that fire from anywhere in the window, check marks, disabled items and separators. Context menus open on right click, Shift+F10 or the Menu key.
+- `CommandPalette`: opens on Ctrl+Shift+P or F1 and fuzzy-matches the same `MenuItem`s (`fuzzy_score`), showing their shortcuts.
+- `Splitter`: two panes with a handle you can drag or move with the keyboard. It reports the ratio to the app and has `limits`.
+- `NumberInput`: formats and parses in the UI locale, clamps to a range, rounds to a set number of decimals, has stepper buttons and arrow, Shift+arrow and Page keys, and reverts invalid text. Accessibility role `SpinButton`.
+- `DatePicker` and `Date`: a date field with a calendar popup (F4, Alt+Down or click), the locale's first weekday and month names, a min/max range, keyboard navigation by day, week, month and year, and RTL mirroring. `Date` provides calendar arithmetic for years 1 to 9999.
+- `hey-i18n`: `parse_number` (the inverse of `format_number`), `first_weekday`, `month_names` and `weekday_names`.
+- `examples/explorer`: a file browser built only from library widgets (menu bar, command palette, number and date filters, a lazy folder tree and a sortable file table in a splitter, a context menu). Its tests run it on an in-memory disk and check `Harness::audit` and `audit_layout` at 100, 150 and 200 % text scale in both directions.
+- Gallery: Data (tree and table in a splitter), Commands (menu bar, context menu, palette) and Values (number and date) tabs.
 - `GpuRenderer::new_detached` (a renderer without a window in `Bgra8Unorm`, the format window surfaces offer most widely) and `GpuRenderer::attach_window` (moves it onto a window, keeping its device and pipelines). `read_pixels` returns RGBA for both formats.
 
 ## [0.3.0] - 2026-12-02

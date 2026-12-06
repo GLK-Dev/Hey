@@ -62,6 +62,11 @@ fn interactive(role: Role) -> bool {
             | Role::TextInput
             | Role::MultilineTextInput
             | Role::ComboBox
+            | Role::Table
+            | Role::Tree
+            | Role::Splitter
+            | Role::SpinButton
+            | Role::DateInput
     )
 }
 

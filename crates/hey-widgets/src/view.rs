@@ -2,7 +2,7 @@
 
 //! Declarative tree description and reconciliation (reconcile) with the live `Ui` by `Key`.
 
-use crate::ui::Ui;
+use crate::ui::{Ui, Widget};
 use hey_core::{Key, NodeId};
 use hey_layout::Style;
 use std::collections::hash_map::DefaultHasher;
@@ -10,10 +10,12 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 type Build<Msg> = Box<dyn FnOnce(&mut Ui<Msg>, NodeId) -> NodeId>;
+type BuildWidget<Msg> = Box<dyn FnOnce(&mut Ui<Msg>) -> Box<dyn Widget<Msg>>>;
 
 enum Kind<Msg> {
     Leaf { hash: u64, build: Build<Msg> },
     Container { style: Style, children: Vec<View<Msg>> },
+    Widget { style: Style, hash: u64, build: BuildWidget<Msg>, children: Vec<View<Msg>> },
 }
 
 /// Description of a single node: key + either a widget (recreated when the props hash changes),
@@ -24,8 +26,12 @@ pub struct View<Msg> {
     morph: bool,
 }
 
-/// Container marker in `Ui::keys` (a leaf hash is always odd).
+/// Container marker in `Ui::keys` (a leaf hash is always odd, a widget container's is even and not 0).
 const CONTAINER: u64 = 0;
+
+fn is_widget_container(h: u64) -> bool {
+    h != CONTAINER && h & 1 == 0
+}
 
 impl<Msg: 'static> View<Msg> {
     /// Leaf: `props` is everything the look/behavior depends on (text, value…);
@@ -39,6 +45,23 @@ impl<Msg: 'static> View<Msg> {
     /// Layout container with `style` around `children`.
     pub fn container(key: impl Into<Key>, style: Style, children: Vec<View<Msg>>) -> Self {
         View { key: key.into(), kind: Kind::Container { style, children }, morph: false }
+    }
+
+    /// Container that also has a widget of its own, such as a splitter that drags the gap between
+    /// its panes or a region with a context menu. Like a leaf, the widget is built again (with its
+    /// [`Widget::save_state`] carried over) only when `props` change; like a container, the
+    /// children are always kept and reconciled, so they never lose their state.
+    pub fn widget<W: Widget<Msg> + 'static>(
+        key: impl Into<Key>,
+        style: Style,
+        props: impl Hash,
+        build: impl FnOnce(&mut Ui<Msg>) -> W + 'static,
+        children: Vec<View<Msg>>,
+    ) -> Self {
+        let mut h = DefaultHasher::new();
+        props.hash(&mut h);
+        let build: BuildWidget<Msg> = Box::new(move |ui| Box::new(build(ui)));
+        View { key: key.into(), kind: Kind::Widget { style, hash: h.finish(), build, children }, morph: false }
     }
 
     /// Glides this node (with its subtree) from where it was painted last frame to its new layout position
@@ -95,7 +118,7 @@ impl<Msg: 'static> Ui<Msg> {
                                 n.widget.load_state(st);
                             }
                             if had_focus {
-                                self.focus(id);
+                                self.focus_quiet(id);
                             }
                             self.keys.insert(id, (v.key, hash));
                             id
@@ -114,6 +137,31 @@ impl<Msg: 'static> Ui<Msg> {
                             }
                             let id = self.add_container(parent, style);
                             self.keys.insert(id, (v.key, CONTAINER));
+                            id
+                        }
+                    };
+                    self.reconcile(id, children);
+                    id
+                }
+                Kind::Widget { style, hash, build, children } => {
+                    let hash = ((hash ^ (self.theme_gen << 2)) & !1) | 2;
+                    let id = match found {
+                        Some((id, h)) if is_widget_container(h) => {
+                            self.tree.set_style(id, style);
+                            if h != hash {
+                                let w = build(self);
+                                self.replace_boxed(id, w);
+                                self.keys.insert(id, (v.key, hash));
+                            }
+                            id
+                        }
+                        other => {
+                            if let Some((old_id, _)) = other {
+                                self.remove_subtree(old_id);
+                            }
+                            let w = build(self);
+                            let id = self.add_container_boxed(parent, style, w);
+                            self.keys.insert(id, (v.key, hash));
                             id
                         }
                     };

@@ -122,13 +122,13 @@ v0.3.0 was tagged on 2026-12-02 with the unchecked items above still open; they 
 
 Goal: a desktop tool can be built without custom widgets.
 
-- [ ] `Table`: header row, sorting, resizable columns, keyed rows, multi-select, full keyboard support.
-- [ ] `TreeView`: expand/collapse, keyed and lazily loaded children, arrow keys mirrored in RTL.
-- [ ] `MenuBar` and context menus on top of `Menu`: mnemonics, accelerators, Alt to open.
-- [ ] Command palette: fuzzy search over registered commands, Ctrl+Shift+P.
-- [ ] `Splitter`: draggable, keyboard resizable, persisted ratio.
-- [ ] `NumberInput` (locale formatting through `hey-i18n`) and `DatePicker`.
-- [ ] Every new widget ships with accessibility roles, RTL, a clean `Harness::audit`, theme highlight effects, a cookbook entry and a gallery screen.
+- [x] `Table`: header row, sorting, resizable columns, keyed rows, multi-select, full keyboard support.
+- [x] `TreeView`: expand/collapse, keyed and lazily loaded children, arrow keys mirrored in RTL.
+- [x] `MenuBar` and context menus on top of `Menu`: mnemonics, accelerators, Alt to open.
+- [x] Command palette: fuzzy search over registered commands, Ctrl+Shift+P.
+- [x] `Splitter`: draggable, keyboard resizable, persisted ratio.
+- [x] `NumberInput` (locale formatting through `hey-i18n`) and `DatePicker`.
+- [x] Every new widget ships with accessibility roles, RTL, a clean `Harness::audit`, theme highlight effects, a cookbook entry and a gallery screen.
 
 Acceptance: `examples/explorer`, a file browser built only from library widgets, passes `Harness::audit` and the text-scale and direction matrices.
 
@@ -136,7 +136,9 @@ Acceptance: `examples/explorer`, a file browser built only from library widgets,
 
 Goal: large data stays inside the frame budget.
 
-- [ ] Virtualized `List` and `Table`: only visible rows are built, laid out and painted.
+- [x] Virtualized `Table`: `Table::lazy(columns, count, revision, row_fn)` reads only the visible rows and never hashes the data (painting was already limited to the visible rows).
+- [x] Virtualized `List`: `List::add_lazy` reads only the visible rows.
+- [ ] Virtualized `TreeView` (needs a lazy children source, not just a row count).
 - [ ] Tile damage tracking (the tile item of Phase 13 in `DEVELOPMENT_PLAN.md`): dirty tiles on the CPU, scissored redraw on the GPU.
 - [ ] Incremental line layout in `TextArea` for 1 MB documents.
 - [ ] A performance budget in CI: criterion thresholds (warn at +10%, fail at +25%) and a binary size report.
