@@ -163,7 +163,7 @@ Acceptance: an NVDA session completes the main flows of `examples/explorer`.
 Goal: close the open items of Phase 12 and the differentiators.
 
 - [ ] Layout morph of size, chamfer, colour and opacity (position is done).
-- [ ] Touch drag and fling velocity fed into `Scroller`.
+- [ ] Touch drag and fling velocity fed into `Scroller` (moved to 0.4.0).
 - [ ] Multi-channel MSDF glyphs; variable-font axes bound to springs, hover and scroll speed.
 - [ ] RTL: horizontal scroll offsets, glyph mirroring (checkmarks, arrows), control mirroring and text alignment for subtree direction overrides (Differentiator 5).
 - [ ] Pointer drag of dock tabs (Differentiator 9).
@@ -182,6 +182,94 @@ Goal: the Public tier is ready to be frozen.
 - [ ] crates.io: name check and publishing in dependency order (needs owner approval and a token).
 
 Acceptance: semver checks pass in CI and every public crate is published.
+
+## Tablet and touch track (0.4.x)
+
+Source of truth: `design/tablet/` (17 boards in three themes, `design-system-tokens.json`, 16 motion clips). Targets: Windows tablets and 2-in-1 devices, Linux touch screens (Wayland), then Android once `hey-shell` has a second backend. HeOS is a separate project with its own repository. The design comes from there, but this repository takes only the part any app needs: touch, pen, adaptive layout, on-screen keyboard, and tablet-sized widgets. HeOS-specific screens (lock, home, quick settings, boot) belong to the HeOS repository, which depends on Hey.
+
+Principles:
+- One widget set, three input modes (touch, pen, pointer) chosen at runtime from the last input device, as in the design (the UI switches to desktop density in 200 ms when a mouse appears).
+- Gestures are recognised by the framework, not by each widget: arena-based recognisers (tap, double tap, long press, pan, fling, pinch, edge swipe) with the thresholds of the design (edge zone 24 px, swipe 80 px or 0.4 px/ms, long press 450 ms, double tap 300 ms, cancel on a 10 px move, feedback within 50 ms).
+- Every touch feature gets a `hey-test` test with a synthetic multi-touch script, and a golden per theme and orientation.
+
+### 0.3.5 prerequisite (before the API freeze)
+
+- [ ] Mark the input enums (`UiEvent`, `Key`, `Modifiers`, pointer types) `#[non_exhaustive]`, so touch and pen events can be added after the freeze without a breaking change.
+
+### 0.4.0: touch and pen input model
+
+Goal: fingers and pens reach widgets as first-class input.
+
+- [ ] `hey-core`: `PointerKind` (Mouse, Touch, Pen) and `PointerEvent` with id, position, pressure, tilt, hover distance, barrel button and eraser; multi-touch tracking by id. The shell maps `winit` touch events and pen data (Windows pointer messages for pressure and tilt, tablet protocol on Linux).
+- [ ] Gesture arena in `Ui`: tap, double tap, long press, pan, fling, pinch, edge swipe, with the design thresholds as `hey-style` tokens. Conflicts resolve like an arena (a vertical pan beats a tap on a list; a splitter handle claims its drag).
+- [ ] Touch scrolling: drag and fling velocity fed into `Scroller` (moved here from 0.3.4), overscroll rubber band, `PullToRefresh`.
+- [ ] Long press opens the context menu as a bottom action sheet on touch (replaces right click, per the design); hover-only features such as tooltips get a persistent-label fallback.
+- [ ] Touch feedback: pressed state within 50 ms.
+- [ ] Palm rejection: ignore touches while a pen is in range.
+- [ ] `hey-test`: `Harness::touch`, `pinch`, `swipe_from_edge`, `long_press`, driven by a virtual clock so recognisers are tested without wall-clock time.
+
+Acceptance: `Harness` scripts reproduce every gesture of the `12-gestures` board; a list scrolls with a finger and flings; no widget has mouse-only behaviour without a touch equivalent (checked by `Harness::audit`).
+
+### 0.4.1: adaptive layout and touch density
+
+Goal: one UI fits a narrow window, a tablet and a desktop.
+
+- [ ] `hey-style`: import `design/tablet/design-system-tokens.json`: density profiles (Pointer 24-34 px rows; Touch 48 px targets, 56 px for primary actions, 8 px gaps, 52 px inputs, 64/72 px list rows) and the status bar, dock and sheet metrics. `hey-style check` covers the tablet tokens too.
+- [ ] Window size classes (Compact below 600, Medium 600-840, Expanded 840-1200, Large above 1200, the design breakpoints) available to views; a view picks a layout per class and the framework rebuilds on a crossing.
+- [ ] Adaptive containers: `NavigationSuite` (bottom bar, rail or sidebar by size class), `TwoPane` (list and detail; one pane with back navigation when compact), `BottomSheet` and `ActionSheet` (drag handle, snap points), `SafeArea` insets (status bar, camera cut-out, on-screen keyboard).
+- [ ] Orientation: 1280x800 and 800x1280 reflow without losing state (rotation is a resize), animated with the layout morph from 0.3.4.
+- [ ] `Harness::audit` checks touch targets: 48 px minimum and 8 px spacing in Touch mode (it already checks 24 px in Pointer mode).
+- [ ] Mode switching: the shell tracks the last input device and flips density with a 200 ms morph; `HEY_INPUT_MODE=touch|pen|pointer` overrides it.
+
+Acceptance: `examples/explorer` runs at 800x1280, 1280x800 and 1920x1080 with `audit` and `audit_layout` clean in each, across the text-scale and direction matrices, with a golden per size class.
+
+### 0.4.2: touch widgets and text input
+
+Goal: the widgets of the touch kit board (`11-touch-kit`) and mobile text editing.
+
+- [ ] Touch variants through density only, not a second widget set: switches, sliders with a larger thumb, segmented control, chips with a close button, stepper, 52 px fields, list rows with swipe actions (`SwipeActions`) and a selection mode with a check column.
+- [ ] `TabBar` (bottom navigation with an indicator) and `PageIndicator`.
+- [ ] Text selection on touch: draggable handles, a floating edit menu (Copy, Paste, more), double tap selects a word, triple tap a paragraph, a magnifier while dragging a handle (board `08-text-editing`).
+- [ ] On-screen keyboard: show and hide on focus through the platform input method (Windows touch keyboard, Wayland `text-input-v3`), insets reported to `SafeArea`, the focused field scrolled into view. A built-in `OnScreenKeyboard` widget with layouts from `hey-i18n` and a terminal row (Esc, Tab, Ctrl, Alt, arrows) for devices without a platform keyboard, kiosks and embedded targets.
+- [ ] IME composition on touch (builds on the 0.2 IME work).
+
+Acceptance: a form (text, number, date, list with swipe actions) is completed with touch only in `Harness`, including selection handles and keyboard insets; goldens in three themes.
+
+### 0.4.3: stylus and ink
+
+Goal: the pen boards (`13-stylus-notes`, `14-stylus-settings`).
+
+- [ ] `InkCanvas`: pressure- and tilt-aware strokes, smoothing, stroke prediction to hide latency, eraser end, lasso with an action menu, undo.
+- [ ] Hover ring (line thickness preview before contact) from the pen hover distance.
+- [ ] Pen settings model: pressure curve, double-tap action, palm rejection, pen battery.
+- [ ] Renderer: incremental stroke drawing. On the CPU it reuses the tile damage from 0.3.2; the GPU path draws strokes into a retained layer, which the deferred scissored redraw of 0.3.2 needs as well, so both are built together.
+- [ ] Latency budget: pen to pixel under 25 ms, measured with a synthetic event timestamp in a benchmark.
+
+Acceptance: a drawing of 10 000 strokes pans and zooms at 60 fps on the GPU; the ink latency benchmark runs in CI.
+
+### 0.4.4: window management and the reference shell
+
+Goal: the multitasking boards (`02`-`05`, `09`, `15`, `16`) as a reference app built on the library.
+
+- [ ] Split view (two apps, a draggable divider, 50/50, 70/30 and 30/70 snap points) and Slide Over, built from `Splitter`, docking and multi-window.
+- [ ] Edge gestures through the gesture arena (home, back, switcher, quick settings, notifications) for a kiosk or shell window; ordinary apps only get back-swipe.
+- [ ] `examples/tablet-demo`: a generic multitasking app (paged grid, dock, bottom and side sheets, split panes) built only from library widgets. It is a regression suite for the framework; the HeOS shell itself lives in the HeOS repository.
+- [ ] Hardware keyboard and mouse on a tablet: window frames with resizing, 34 px menu rows, the shortcut sheet on holding Super (`16-shortcuts`).
+- [ ] Motion: the 16 clips of `design/tablet/motion/` (app open and close, switcher, bottom sheet, keyboard, long press, ...) as transitions on the existing spring primitives, reduced-motion aware.
+
+Acceptance: every generic board in `design/tablet/` (touch kit, gestures, split view, text editing, stylus, keyboard and mouse) has a golden test in the three themes; `tablet-demo` passes `Harness::audit` in Touch mode.
+
+### 0.4.5: platforms for tablets
+
+Goal: run on real tablets.
+
+- [ ] Windows x86 and ARM tablets: touch, pen and the touch keyboard verified by hand on a real device (needs hardware; until then the `Harness` path is the only coverage).
+- [ ] Linux: touch and `text-input-v3` on a Wayland tablet or a touch laptop.
+- [ ] Battery: no redraw when idle (already damage-driven), a lower frame rate for static content, GPU power preference.
+
+Acceptance: `counter` and `explorer` run on a physical tablet with touch input; a documented support matrix.
+
+Decision (2026-12-06): Android is not part of 1.0. Tablets mean Windows tablets, 2-in-1 devices and Linux touch screens until 1.0; an Android backend (`android-activity`, a `wgpu` Vulkan surface, an IME and insets bridge, an APK build in CI) is listed under After 1.0 and is reconsidered when there is demand. The input model of 0.4.0 is platform-neutral, so adding it later does not change the public API.
 
 and 0.3.5 after that release
 
@@ -221,7 +309,7 @@ OPEN QUESTION: Should crates.io publishing happen at 0.8.0 as planned, or earlie
 
 - Phase 13: `vello` rich vector path, 2.5D transforms, `DrawCmd::CustomPass` for embedded `wgpu` viewports.
 - Phase 16 developer experience: reactive signals, a `ui!{}` macro, live reload of views and shaders, a DevTools studio.
-- Phase 16: `InfiniteCanvas` with 50k+ nodes; wasm with WebGPU, then mobile.
+- Phase 16: `InfiniteCanvas` with 50k+ nodes; wasm with WebGPU, then mobile (Android backend first, see the tablet track).
 - Phase 15: `hey-remote`, a networked `DisplayList`.
 - macOS menu bar, text-scale reader and manual QA once a Mac is available.
 
