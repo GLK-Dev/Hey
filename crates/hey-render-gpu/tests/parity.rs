@@ -247,3 +247,38 @@ fn parity_image() {
     ];
     check_with("image", 128, 96, cmds, TOL, Assets { fonts: None, images: Some(Arc::new(store)) });
 }
+
+#[test]
+fn parity_layers_and_transforms() {
+    use hey_draw::{BlendMode, Transform2D};
+
+    // 1. Group opacity without internal alpha bleeding + Multiply/Screen/Plus blend modes + nested layers.
+    let cmds_layers = vec![
+        DrawCmd::fill(Rect::new(0.0, 0.0, 96.0, 96.0), Color::hex(0x223344)),
+        DrawCmd::PushLayer { opacity: 0.5, blend: BlendMode::Normal },
+        DrawCmd::fill(Rect::new(8.0, 8.0, 36.0, 36.0), Color::rgb(255, 40, 40)),
+        DrawCmd::fill(Rect::new(20.0, 20.0, 36.0, 36.0), Color::rgb(40, 180, 255)),
+        DrawCmd::PushLayer { opacity: 0.65, blend: BlendMode::Screen },
+        DrawCmd::fill(Rect::new(26.0, 12.0, 28.0, 28.0), Color::rgb(255, 220, 60)),
+        DrawCmd::PopLayer,
+        DrawCmd::PopLayer,
+        DrawCmd::PushLayer { opacity: 0.75, blend: BlendMode::Multiply },
+        DrawCmd::fill(Rect::new(48.0, 48.0, 40.0, 40.0), Color::rgb(180, 120, 255)),
+        DrawCmd::PopLayer,
+        DrawCmd::PushLayer { opacity: 0.5, blend: BlendMode::Plus },
+        DrawCmd::fill(Rect::new(12.0, 56.0, 40.0, 30.0), Color::rgb(80, 220, 140)),
+        DrawCmd::PopLayer,
+    ];
+    check("layers", 96, 96, cmds_layers, TOL);
+
+    // 2. 2D affine transforms: rotated and scaled chamfered bordered rect + transformed line.
+    let xf = Transform2D::rotate_around(0.42, Point::new(48.0, 48.0)).then(Transform2D::scale_around(1.2, 0.85, Point::new(48.0, 48.0)));
+    let cmds_xf = vec![
+        DrawCmd::fill(Rect::new(0.0, 0.0, 96.0, 96.0), Color::hex(0x14161B)),
+        DrawCmd::PushTransform(xf),
+        rect(Rect::new(22.0, 26.0, 52.0, 44.0), 0xF5A623, Some((2.0, 0x00E5FF)), 8.0, None),
+        DrawCmd::Line { a: Point::new(18.0, 20.0), b: Point::new(78.0, 76.0), width: 3.0, color: Color::hex(0x00FF66) },
+        DrawCmd::PopTransform,
+    ];
+    check("transforms", 96, 96, cmds_xf, TOL);
+}

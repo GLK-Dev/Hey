@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
+
 //! hey-style: themes (design tokens), widget states, transitions.
 
 #![warn(missing_docs)]

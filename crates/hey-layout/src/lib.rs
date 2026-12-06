@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! hey-layout: flex layout (Row/Column/Stack/Spacer), two passes: measure → arrange.
 //!
 //! All sizes are physical pixels (ADR-3). Resulting rectangles are absolute

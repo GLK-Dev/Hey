@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
+
 //! hey-widgets: widgets on top of the layout tree. Independent of window/GPU:
 //! input is `UiEvent`, output is `DisplayList` and app messages (MVU).
 

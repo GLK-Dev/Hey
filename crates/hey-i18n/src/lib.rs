@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
+
 //! Localization on top of Fluent (`.ftl`) plus locale-aware number and date formatting.
 #![warn(missing_docs)]
 //!

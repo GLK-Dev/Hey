@@ -56,7 +56,12 @@ pub(crate) fn items(list: &DisplayList) -> Vec<(DrawCmd, Option<Rect>)> {
 }
 
 pub(crate) fn has_material(items: &[(DrawCmd, Option<Rect>)]) -> bool {
-    items.iter().any(|(c, _)| matches!(c, DrawCmd::Material { .. }))
+    items.iter().any(|(c, _)| {
+        matches!(
+            c,
+            DrawCmd::Material { .. } | DrawCmd::PushLayer { .. } | DrawCmd::PopLayer | DrawCmd::PushTransform(_) | DrawCmd::PopTransform
+        )
+    })
 }
 
 fn grid(width: u32, height: u32) -> (usize, usize) {
@@ -183,7 +188,9 @@ impl Cache {
         if !usable || has_material(&items) {
             return full(cache, items);
         }
-        let prev = cache.as_mut().expect("checked above");
+        let Some(prev) = cache.as_mut() else {
+            return full(cache, items);
+        };
         if prev.cmds == items {
             return (Plan::Keep, TileStats { dirty: 0, total });
         }

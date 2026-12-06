@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
+
 //! Headless test harness: drive a [`Ui`] with simulated input and compare
 //! rendered frames against golden PNGs (CPU renderer is the reference, ADR-6).
 //!

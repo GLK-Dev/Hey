@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
+
 //! hey-text: fonts, text layout and editing (independent of the UI).
 
 #![warn(missing_docs)]

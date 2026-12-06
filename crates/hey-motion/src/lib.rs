@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
+
 //! Physics-based motion: damped springs, inertial decay and rubber banding.
 //!
 //! Everything here is solved in closed form, not integrated step by step, so the result after

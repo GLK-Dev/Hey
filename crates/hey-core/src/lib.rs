@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
+
 //! hey-core: base types with no OS or GPU dependencies.
 //! Coordinates are physical pixels (ADR-3).
 

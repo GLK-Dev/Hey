@@ -7,6 +7,7 @@ use hey_core::Rect;
 
 /// Structural error found by [`DisplayList::validate`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ListError {
     /// `ClipPop` without a matching `ClipPush` at position `index`.
     UnmatchedPop {
@@ -16,6 +17,26 @@ pub enum ListError {
     /// Unclosed `ClipPush` left at the end of the list.
     UnclosedPush {
         /// Number of pushes left open.
+        count: usize,
+    },
+    /// `PopLayer` without a matching `PushLayer` at position `index`.
+    UnmatchedLayerPop {
+        /// Index of the offending `PopLayer`.
+        index: usize,
+    },
+    /// Unclosed `PushLayer` left at the end of the list.
+    UnclosedLayerPush {
+        /// Number of layer pushes left open.
+        count: usize,
+    },
+    /// `PopTransform` without a matching `PushTransform` at position `index`.
+    UnmatchedTransformPop {
+        /// Index of the offending `PopTransform`.
+        index: usize,
+    },
+    /// Unclosed `PushTransform` left at the end of the list.
+    UnclosedTransformPush {
+        /// Number of transform pushes left open.
         count: usize,
     },
 }
@@ -37,12 +58,16 @@ pub struct CmdCounts {
     pub images: usize,
     /// `ClipPush` commands (each has a matching `ClipPop`).
     pub clips: usize,
+    /// `PushLayer` commands (each has a matching `PopLayer`).
+    pub layers: usize,
+    /// `PushTransform` commands (each has a matching `PopTransform`).
+    pub transforms: usize,
 }
 
 impl CmdCounts {
-    /// Number of commands, counting each clip push/pop pair as two.
+    /// Number of commands, counting each push/pop pair as two.
     pub fn total(&self) -> usize {
-        self.rects + self.materials + self.lines + self.texts + self.images + self.clips * 2
+        self.rects + self.materials + self.lines + self.texts + self.images + (self.clips + self.layers + self.transforms) * 2
     }
 }
 
@@ -101,9 +126,100 @@ impl DisplayList {
                         g.y += dy;
                     }
                 }
+                DrawCmd::PushTransform(xf) => {
+                    // Conjugate T by Trans(dx, dy) so shifted children still rotate/scale around their shifted pivot.
+                    xf.tx = dx + xf.tx - (xf.a * dx + xf.c * dy);
+                    xf.ty = dy + xf.ty - (xf.b * dx + xf.d * dy);
+                }
                 _ => {}
             }
         }
+    }
+
+    /// Remaps commands in `start..` from `layout_rect` into `morphed_rect`, optionally overriding the
+    /// primary surface chamfer and fill/tint colour (used for layout morphing of position, size, chamfer, and colour).
+    pub fn morph_from(
+        &mut self,
+        start: usize,
+        layout_rect: Rect,
+        morphed_rect: Rect,
+        chamfer_override: Option<f32>,
+        color_override: Option<hey_core::Color>,
+    ) {
+        if start >= self.cmds.len() {
+            return;
+        }
+        let sx = if layout_rect.w > 0.5 { morphed_rect.w / layout_rect.w } else { 1.0 };
+        let sy = if layout_rect.h > 0.5 { morphed_rect.h / layout_rect.h } else { 1.0 };
+        let map_pt = |p: hey_core::Point| {
+            hey_core::Point::new(morphed_rect.x + (p.x - layout_rect.x) * sx, morphed_rect.y + (p.y - layout_rect.y) * sy)
+        };
+        let map_rect = |r: Rect| {
+            let p0 = map_pt(hey_core::Point::new(r.x, r.y));
+            Rect::new(p0.x, p0.y, (r.w * sx).max(0.0), (r.h * sy).max(0.0))
+        };
+        let mut root_painted = false;
+        for c in &mut self.cmds[start..] {
+            match c {
+                DrawCmd::Rect { rect: r, fill, chamfer, .. } => {
+                    let is_root =
+                        !root_painted && (*r == layout_rect || (r.x - layout_rect.x).abs() <= 1.0 && (r.w - layout_rect.w).abs() <= 2.0);
+                    *r = map_rect(*r);
+                    if is_root {
+                        root_painted = true;
+                        if let Some(ch) = chamfer_override {
+                            *chamfer = ch.max(0.0);
+                        }
+                        if let Some(col) = color_override {
+                            *fill = col;
+                        }
+                    } else {
+                        *chamfer *= sx.min(sy);
+                    }
+                }
+                DrawCmd::Material { rect: r, chamfer, material, .. } => {
+                    let is_root =
+                        !root_painted && (*r == layout_rect || (r.x - layout_rect.x).abs() <= 1.0 && (r.w - layout_rect.w).abs() <= 2.0);
+                    *r = map_rect(*r);
+                    if is_root {
+                        root_painted = true;
+                        if let Some(ch) = chamfer_override {
+                            *chamfer = ch.max(0.0);
+                        }
+                        if let Some(col) = color_override {
+                            material.tint = col;
+                        }
+                    } else {
+                        *chamfer *= sx.min(sy);
+                    }
+                    if material.light_radius > 0.0 {
+                        material.light_pos = map_pt(material.light_pos);
+                    }
+                }
+                DrawCmd::Image { rect: r, .. } | DrawCmd::ClipPush(r) => *r = map_rect(*r),
+                DrawCmd::Line { a, b, .. } => {
+                    *a = map_pt(*a);
+                    *b = map_pt(*b);
+                }
+                DrawCmd::Text(run) => {
+                    for g in &mut run.glyphs {
+                        let p = map_pt(hey_core::Point::new(g.x, g.y));
+                        g.x = p.x;
+                        g.y = p.y;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Captures the `(chamfer, primary_color)` of the first `Rect` or `Material` at or after `start`.
+    pub fn primary_surface_from(&self, start: usize) -> Option<(f32, hey_core::Color)> {
+        self.cmds.get(start..)?.iter().find_map(|c| match c {
+            DrawCmd::Rect { chamfer, fill, .. } => Some((*chamfer, *fill)),
+            DrawCmd::Material { chamfer, material, .. } => Some((*chamfer, material.tint)),
+            _ => None,
+        })
     }
 
     /// Appends a copy of every command of `other`.
@@ -156,6 +272,10 @@ impl DisplayList {
                     material.light_radius *= s;
                 }
                 DrawCmd::Image { rect: r, .. } | DrawCmd::ClipPush(r) => rect(r),
+                DrawCmd::PushTransform(xf) => {
+                    xf.tx *= s;
+                    xf.ty *= s;
+                }
                 _ => {}
             }
         }
@@ -280,6 +400,10 @@ impl DisplayList {
                 DrawCmd::Image { .. } => n.images += 1,
                 DrawCmd::ClipPush(_) => n.clips += 1,
                 DrawCmd::ClipPop => {}
+                DrawCmd::PushLayer { .. } => n.layers += 1,
+                DrawCmd::PopLayer => {}
+                DrawCmd::PushTransform(_) => n.transforms += 1,
+                DrawCmd::PopTransform => {}
             }
         }
         n
@@ -290,45 +414,66 @@ impl DisplayList {
         self.cmds.is_empty()
     }
 
-    /// Checks that `ClipPush`/`ClipPop` are balanced.
+    /// Checks that `ClipPush`/`ClipPop`, `PushLayer`/`PopLayer`, and `PushTransform`/`PopTransform` are balanced.
     pub fn validate(&self) -> Result<(), ListError> {
-        let mut depth = 0usize;
+        let mut clips = 0usize;
+        let mut layers = 0usize;
+        let mut xforms = 0usize;
         for (index, c) in self.cmds.iter().enumerate() {
             match c {
-                DrawCmd::ClipPush(_) => depth += 1,
-                DrawCmd::ClipPop => {
-                    depth = depth.checked_sub(1).ok_or(ListError::UnmatchedPop { index })?;
-                }
+                DrawCmd::ClipPush(_) => clips += 1,
+                DrawCmd::ClipPop => clips = clips.checked_sub(1).ok_or(ListError::UnmatchedPop { index })?,
+                DrawCmd::PushLayer { .. } => layers += 1,
+                DrawCmd::PopLayer => layers = layers.checked_sub(1).ok_or(ListError::UnmatchedLayerPop { index })?,
+                DrawCmd::PushTransform(_) => xforms += 1,
+                DrawCmd::PopTransform => xforms = xforms.checked_sub(1).ok_or(ListError::UnmatchedTransformPop { index })?,
                 _ => {}
             }
         }
-        if depth == 0 {
-            Ok(())
-        } else {
-            Err(ListError::UnclosedPush { count: depth })
+        if clips != 0 {
+            return Err(ListError::UnclosedPush { count: clips });
         }
+        if layers != 0 {
+            return Err(ListError::UnclosedLayerPush { count: layers });
+        }
+        if xforms != 0 {
+            return Err(ListError::UnclosedTransformPush { count: xforms });
+        }
+        Ok(())
     }
 
     /// Drawing commands with the effective clip rectangle (intersection of the whole stack).
     /// `None` means no clipping; a fully clipped area is expressed as `Some` with zero area.
-    /// `ClipPush`/`ClipPop` themselves are not yielded. The list must be valid.
+    /// Non-finite commands and unmatched pops are safely dropped so release builds never panic.
     pub fn iter_clipped(&self) -> impl Iterator<Item = (&DrawCmd, Option<Rect>)> {
         let mut stack: Vec<Option<Rect>> = Vec::new();
         let mut cur: Option<Rect> = None;
-        self.cmds.iter().filter_map(move |c| match c {
-            DrawCmd::ClipPush(r) => {
-                stack.push(cur);
-                cur = Some(match cur {
-                    None => *r,
-                    Some(prev) => prev.intersect(r).unwrap_or(Rect::new(prev.x, prev.y, 0.0, 0.0)),
-                });
-                None
+        self.cmds.iter().filter_map(move |c| {
+            if !c.is_finite() {
+                if matches!(c, DrawCmd::ClipPush(_)) {
+                    stack.push(cur);
+                    cur = Some(Rect::new(0.0, 0.0, 0.0, 0.0));
+                }
+                return None;
             }
-            DrawCmd::ClipPop => {
-                cur = stack.pop().unwrap_or(None);
-                None
+            match c {
+                DrawCmd::ClipPush(r) => {
+                    stack.push(cur);
+                    let clean = Rect::new(r.x, r.y, r.w.max(0.0), r.h.max(0.0));
+                    cur = Some(match cur {
+                        None => clean,
+                        Some(prev) => prev.intersect(&clean).unwrap_or(Rect::new(prev.x, prev.y, 0.0, 0.0)),
+                    });
+                    None
+                }
+                DrawCmd::ClipPop => {
+                    if let Some(prev) = stack.pop() {
+                        cur = prev;
+                    }
+                    None
+                }
+                other => Some((other, cur)),
             }
-            other => Some((other, cur)),
         })
     }
 }
@@ -369,6 +514,10 @@ fn cmd_line(c: &DrawCmd) -> String {
         DrawCmd::Image { rect, image } => format!("image #{} {}", image.0, r(rect)),
         DrawCmd::ClipPush(rect) => format!("clip {}", r(rect)),
         DrawCmd::ClipPop => "unclip".to_string(),
+        DrawCmd::PushLayer { opacity, blend } => format!("layer alpha {opacity:.2} {blend:?}"),
+        DrawCmd::PopLayer => "unlayer".to_string(),
+        DrawCmd::PushTransform(xf) => format!("xform [{:.2},{:.2},{:.2},{:.2} + {:.1},{:.1}]", xf.a, xf.b, xf.c, xf.d, xf.tx, xf.ty),
+        DrawCmd::PopTransform => "unxform".to_string(),
     }
 }
 
@@ -423,7 +572,7 @@ mod tests {
         l.push(DrawCmd::Text(GlyphRun { font: 0, size_px: 12.0, color: c, glyphs: vec![g; 3] }));
         l.push(DrawCmd::ClipPop);
         let n = l.counts();
-        assert_eq!(n, CmdCounts { rects: 2, materials: 0, lines: 1, texts: 1, glyphs: 3, images: 0, clips: 1 });
+        assert_eq!(n, CmdCounts { rects: 2, materials: 0, lines: 1, texts: 1, glyphs: 3, images: 0, clips: 1, layers: 0, transforms: 0 });
         assert_eq!(n.total(), l.len());
     }
 

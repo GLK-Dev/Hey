@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 // Copyright (c) Vitaly Golik (mjojo)
 
 //! hey-shell: window (winit) with a wgpu renderer, or the `CpuRenderer` through softbuffer.

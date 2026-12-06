@@ -1,5 +1,6 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 //! `hey-materials`: physically-inspired SDF optical materials and cursor-reactive glass panels (Phase 11).

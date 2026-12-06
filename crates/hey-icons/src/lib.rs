@@ -1,5 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
+
 //! SVG icon rasterization for the `ImageStore` (`resvg`, no text support needed).
 #![warn(missing_docs)]
 //! Icons are rendered to a fixed physical pixel size (ADR-3), so re-rasterize on scale change.

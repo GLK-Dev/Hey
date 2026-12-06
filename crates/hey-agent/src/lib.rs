@@ -1,5 +1,6 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
+#![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 //! `hey-agent`: AI-native & Agent-First capabilities for the Hey UI framework (Phase 14).

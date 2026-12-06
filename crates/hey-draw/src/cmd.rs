@@ -133,6 +133,154 @@ impl OpticalMaterial {
     }
 }
 
+/// Compositing mode applied when [`DrawCmd::PopLayer`] merges an offscreen layer into its backdrop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BlendMode {
+    /// Standard Porter-Duff source-over (`src + dst * (1 - src_a)`).
+    #[default]
+    Normal,
+    /// Darkening multiply (`src * dst`).
+    Multiply,
+    /// Brightening screen (`src + dst - src * dst`).
+    Screen,
+    /// Linear additive glow (`min(src + dst, 1)` on SDR, unclamped on HDR).
+    Plus,
+}
+
+/// 2D affine matrix `[[a, c, tx], [b, d, ty]]` mapping `(x, y)` to `(a*x + c*y + tx, b*x + d*y + ty)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform2D {
+    /// X scale / cosine term.
+    pub a: f32,
+    /// Y skew / sine term.
+    pub b: f32,
+    /// X skew / negative-sine term.
+    pub c: f32,
+    /// Y scale / cosine term.
+    pub d: f32,
+    /// X translation in physical pixels.
+    pub tx: f32,
+    /// Y translation in physical pixels.
+    pub ty: f32,
+}
+
+impl Default for Transform2D {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Transform2D {
+    /// Identity transform (`x' = x, y' = y`).
+    pub const IDENTITY: Self = Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
+
+    /// Pure translation by `(tx, ty)`.
+    pub const fn translate(tx: f32, ty: f32) -> Self {
+        Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx, ty }
+    }
+
+    /// Scale around the origin `(0, 0)`.
+    pub const fn scale(sx: f32, sy: f32) -> Self {
+        Self { a: sx, b: 0.0, c: 0.0, d: sy, tx: 0.0, ty: 0.0 }
+    }
+
+    /// Scale by `(sx, sy)` around `origin`.
+    pub fn scale_around(sx: f32, sy: f32, origin: Point) -> Self {
+        Self::translate(origin.x, origin.y).then(Self::scale(sx, sy)).then(Self::translate(-origin.x, -origin.y))
+    }
+
+    /// Clockwise screen-space rotation (Y-down) by `radians` around `(0, 0)`.
+    pub fn rotate(radians: f32) -> Self {
+        let (s, c) = radians.sin_cos();
+        Self { a: c, b: s, c: -s, d: c, tx: 0.0, ty: 0.0 }
+    }
+
+    /// Clockwise screen-space rotation by `radians` around `origin`.
+    pub fn rotate_around(radians: f32, origin: Point) -> Self {
+        Self::translate(origin.x, origin.y).then(Self::rotate(radians)).then(Self::translate(-origin.x, -origin.y))
+    }
+
+    /// Matrix multiplication `self * inner` (applies `inner` first, then `self`).
+    pub fn then(self, inner: Self) -> Self {
+        Self {
+            a: self.a * inner.a + self.c * inner.b,
+            b: self.b * inner.a + self.d * inner.b,
+            c: self.a * inner.c + self.c * inner.d,
+            d: self.b * inner.c + self.d * inner.d,
+            tx: self.a * inner.tx + self.c * inner.ty + self.tx,
+            ty: self.b * inner.tx + self.d * inner.ty + self.ty,
+        }
+    }
+
+    /// Maps `p` through this affine transform.
+    pub fn apply(self, p: Point) -> Point {
+        Point::new(self.a * p.x + self.c * p.y + self.tx, self.b * p.x + self.d * p.y + self.ty)
+    }
+
+    /// Axis-aligned bounding box of `r`'s four corners after applying `self`.
+    pub fn transform_rect_bounds(self, r: Rect) -> Rect {
+        let corners = [
+            self.apply(Point::new(r.x, r.y)),
+            self.apply(Point::new(r.right(), r.y)),
+            self.apply(Point::new(r.x, r.bottom())),
+            self.apply(Point::new(r.right(), r.bottom())),
+        ];
+        let mut x0 = corners[0].x;
+        let mut y0 = corners[0].y;
+        let mut x1 = corners[0].x;
+        let mut y1 = corners[0].y;
+        for c in &corners[1..] {
+            x0 = x0.min(c.x);
+            y0 = y0.min(c.y);
+            x1 = x1.max(c.x);
+            y1 = y1.max(c.y);
+        }
+        Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+    }
+
+    /// Analytic inverse, or `None` if singular / non-finite.
+    pub fn invert(self) -> Option<Self> {
+        if !self.is_finite() {
+            return None;
+        }
+        let det = self.a * self.d - self.b * self.c;
+        if !det.is_finite() || det.abs() < 1e-6 {
+            return None;
+        }
+        let inv = 1.0 / det;
+        let a = self.d * inv;
+        let b = -self.b * inv;
+        let c = -self.c * inv;
+        let d = self.a * inv;
+        let tx = -(a * self.tx + c * self.ty);
+        let ty = -(b * self.tx + d * self.ty);
+        let out = Self { a, b, c, d, tx, ty };
+        out.is_finite().then_some(out)
+    }
+
+    /// Average local length of one unit step (used on an inverse matrix to convert local SDF to screen pixels).
+    pub fn pixel_scale(self) -> f32 {
+        let sx = (self.a * self.a + self.b * self.b).sqrt();
+        let sy = (self.c * self.c + self.d * self.d).sqrt();
+        ((sx + sy) * 0.5).max(1e-4)
+    }
+
+    /// `true` when within `1e-5` of [`Self::IDENTITY`].
+    pub fn is_identity(self) -> bool {
+        (self.a - 1.0).abs() < 1e-5
+            && self.b.abs() < 1e-5
+            && self.c.abs() < 1e-5
+            && (self.d - 1.0).abs() < 1e-5
+            && self.tx.abs() < 1e-4
+            && self.ty.abs() < 1e-4
+    }
+
+    /// `true` when all six matrix components are finite numbers.
+    pub fn is_finite(self) -> bool {
+        self.a.is_finite() && self.b.is_finite() && self.c.is_finite() && self.d.is_finite() && self.tx.is_finite() && self.ty.is_finite()
+    }
+}
 /// Backend-neutral drawing primitive in physical pixel coordinates.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -185,11 +333,58 @@ pub enum DrawCmd {
     ClipPush(Rect),
     /// Pops the top clip rectangle from the stack.
     ClipPop,
+    /// Redirects subsequent commands into a transparent offscreen compositing layer.
+    PushLayer {
+        /// Group opacity in `0.0..=1.0` applied on [`Self::PopLayer`] without internal alpha bleeding.
+        opacity: f32,
+        /// Compositing blend mode against the parent backdrop.
+        blend: BlendMode,
+    },
+    /// Composites the active offscreen layer back into its parent target.
+    PopLayer,
+    /// Pushes a 2D affine transform multiplied onto the current transform stack.
+    PushTransform(Transform2D),
+    /// Pops the top 2D affine transform from the stack.
+    PopTransform,
 }
 
 impl DrawCmd {
     /// A plain filled rectangle without border, chamfer or shadow.
     pub fn fill(rect: Rect, color: Color) -> Self {
         DrawCmd::Rect { rect, fill: color, border: None, chamfer: 0.0, shadow: None }
+    }
+    /// Returns `true` when all numeric parameters of this command are finite (not `NaN` or `±Infinity`).
+    pub fn is_finite(&self) -> bool {
+        let fin_pt = |p: Point| p.x.is_finite() && p.y.is_finite();
+        let fin_rect = |r: Rect| r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite();
+        match self {
+            DrawCmd::Rect { rect, border, chamfer, shadow, .. } => {
+                fin_rect(*rect)
+                    && chamfer.is_finite()
+                    && border.is_none_or(|b| b.width.is_finite())
+                    && shadow.is_none_or(|s| fin_pt(s.offset) && s.blur.is_finite())
+            }
+            DrawCmd::Material { rect, chamfer, border, material } => {
+                fin_rect(*rect)
+                    && chamfer.is_finite()
+                    && border.is_none_or(|b| b.width.is_finite())
+                    && material.blur_radius.is_finite()
+                    && material.refraction_px.is_finite()
+                    && material.bezel_width.is_finite()
+                    && material.dispersion_px.is_finite()
+                    && material.fresnel.is_finite()
+                    && fin_pt(material.light_pos)
+                    && material.light_radius.is_finite()
+                    && material.hdr_boost.is_finite()
+                    && material.anisotropy.is_finite()
+                    && material.opacity.is_finite()
+            }
+            DrawCmd::Line { a, b, width, .. } => fin_pt(*a) && fin_pt(*b) && width.is_finite(),
+            DrawCmd::Text(run) => run.size_px.is_finite() && run.glyphs.iter().all(|g| g.x.is_finite() && g.y.is_finite()),
+            DrawCmd::Image { rect, .. } | DrawCmd::ClipPush(rect) => fin_rect(*rect),
+            DrawCmd::PushLayer { opacity, .. } => opacity.is_finite(),
+            DrawCmd::PushTransform(xf) => xf.is_finite(),
+            DrawCmd::ClipPop | DrawCmd::PopLayer | DrawCmd::PopTransform => true,
+        }
     }
 }

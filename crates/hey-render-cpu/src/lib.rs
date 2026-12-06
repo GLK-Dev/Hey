@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 // Copyright (c) Vitaly Golik (mjojo)
 //! hey-render-cpu: reference software renderer. Works without a window (headless).
 #![warn(missing_docs)]
@@ -17,7 +18,7 @@ use hey_text::Fonts;
 use std::sync::Arc;
 
 use hey_core::{Color, Rect};
-use hey_draw::{DisplayList, MaterialQuality, UiRenderer, Viewport};
+use hey_draw::{BlendMode, DisplayList, DrawCmd, MaterialQuality, Transform2D, UiRenderer, Viewport};
 
 /// RGBA pixel buffer the CPU renderer draws into.
 pub struct Framebuffer {
@@ -30,9 +31,15 @@ pub struct Framebuffer {
 }
 
 impl Framebuffer {
-    /// Creates a transparent framebuffer of the given size.
+    /// Maximum width or height accepted by [`Framebuffer::new`] (`16384` px) to prevent allocation overflow.
+    pub const MAX_DIM: u32 = 16_384;
+
+    /// Creates a transparent framebuffer of the given size (clamped to [`Self::MAX_DIM`]; `0×0` is valid and empty).
     pub fn new(width: u32, height: u32) -> Self {
-        Self { width, height, data: vec![0; (width * height * 4) as usize] }
+        let w = width.min(Self::MAX_DIM);
+        let h = height.min(Self::MAX_DIM);
+        let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        Self { width: w, height: h, data: vec![0; bytes] }
     }
 
     /// Fills the whole buffer with `c`.
@@ -45,18 +52,24 @@ impl Framebuffer {
 
     /// Fills the `w`×`h` rectangle at (`x`, `y`) with `c`.
     fn fill_rect(&mut self, x: u32, y: u32, w: u32, h: u32, c: Color) {
-        for row in y..(y + h).min(self.height) {
-            let start = ((row * self.width + x) * 4) as usize;
-            let end = start + (w.min(self.width - x) * 4) as usize;
+        if x >= self.width || y >= self.height || w == 0 || h == 0 {
+            return;
+        }
+        for row in y..y.saturating_add(h).min(self.height) {
+            let start = ((row as usize * self.width as usize) + x as usize) * 4;
+            let end = start + (w.min(self.width - x) as usize) * 4;
             for px in self.data[start..end].as_chunks_mut::<4>().0 {
                 *px = [c.r, c.g, c.b, c.a];
             }
         }
     }
 
-    /// Returns the pixel at (`x`, `y`).
+    /// Returns the pixel at (`x`, `y`), or [`Color::TRANSPARENT`] if out of bounds.
     pub fn pixel(&self, x: u32, y: u32) -> Color {
-        let i = ((y * self.width + x) * 4) as usize;
+        if x >= self.width || y >= self.height {
+            return Color::TRANSPARENT;
+        }
+        let i = (y as usize * self.width as usize + x as usize) * 4;
         Color::rgba(self.data[i], self.data[i + 1], self.data[i + 2], self.data[i + 3])
     }
 }
@@ -119,7 +132,11 @@ impl UiRenderer for CpuRenderer {
     }
 
     fn render(&mut self, list: &DisplayList, _viewport: Viewport) {
-        debug_assert!(list.validate().is_ok(), "invalid DisplayList");
+        if self.fb.width == 0 || self.fb.height == 0 {
+            self.cache = None;
+            self.stats = TileStats::default();
+            return;
+        }
         let plan = if self.tile_damage {
             let ctx = damage::Context {
                 width: self.fb.width,
@@ -141,12 +158,54 @@ impl UiRenderer for CpuRenderer {
             damage::Plan::Keep => {}
             damage::Plan::Full => {
                 self.fb.clear(self.clear_color);
+                let (w, h) = (self.fb.width, self.fb.height);
+                let mut layers: Vec<(Framebuffer, f32, BlendMode, Option<Rect>)> = Vec::new();
+                let mut xforms: Vec<Transform2D> = Vec::new();
+                let mut cur_xf = Transform2D::IDENTITY;
                 for (cmd, clip) in list.iter_clipped() {
-                    raster::draw(&mut self.fb, self.fonts.as_deref(), self.images.as_deref(), cmd, clip, self.material_quality);
+                    match cmd {
+                        DrawCmd::PushLayer { opacity, blend } => {
+                            if layers.len() < 16 {
+                                layers.push((Framebuffer::new(w, h), opacity.clamp(0.0, 1.0), *blend, clip));
+                            }
+                        }
+                        DrawCmd::PopLayer => {
+                            if let Some((layer_fb, opacity, blend, layer_clip)) = layers.pop() {
+                                let dst = match layers.last_mut() {
+                                    Some((parent, ..)) => parent,
+                                    None => &mut self.fb,
+                                };
+                                raster::composite_layer(dst, &layer_fb, opacity, blend, layer_clip);
+                            }
+                        }
+                        DrawCmd::PushTransform(xf) => {
+                            if xforms.len() < 32 {
+                                xforms.push(cur_xf);
+                                cur_xf = cur_xf.then(*xf);
+                            }
+                        }
+                        DrawCmd::PopTransform => {
+                            cur_xf = xforms.pop().unwrap_or(Transform2D::IDENTITY);
+                        }
+                        other => {
+                            let dst = match layers.last_mut() {
+                                Some((top, ..)) => top,
+                                None => &mut self.fb,
+                            };
+                            raster::draw(dst, self.fonts.as_deref(), self.images.as_deref(), other, clip, self.material_quality, cur_xf);
+                        }
+                    }
+                }
+                while let Some((layer_fb, opacity, blend, layer_clip)) = layers.pop() {
+                    let dst = match layers.last_mut() {
+                        Some((parent, ..)) => parent,
+                        None => &mut self.fb,
+                    };
+                    raster::composite_layer(dst, &layer_fb, opacity, blend, layer_clip);
                 }
             }
             damage::Plan::Tiles(tiles) => {
-                let cache = self.cache.as_ref().expect("a tile plan comes with a cache");
+                let Some(cache) = self.cache.as_ref() else { return };
                 for ((x, y, w, h), cmds) in tiles {
                     self.fb.fill_rect(x, y, w, h, self.clear_color);
                     let tile = Rect::new(x as f32, y as f32, w as f32, h as f32);
@@ -159,7 +218,15 @@ impl UiRenderer for CpuRenderer {
                                 None => continue,
                             },
                         };
-                        raster::draw(&mut self.fb, self.fonts.as_deref(), self.images.as_deref(), cmd, Some(clip), self.material_quality);
+                        raster::draw(
+                            &mut self.fb,
+                            self.fonts.as_deref(),
+                            self.images.as_deref(),
+                            cmd,
+                            Some(clip),
+                            self.material_quality,
+                            Transform2D::IDENTITY,
+                        );
                     }
                 }
             }
@@ -168,21 +235,29 @@ impl UiRenderer for CpuRenderer {
 }
 
 impl Framebuffer {
-    /// Encodes the frame as PNG (RGBA8).
-    pub fn encode_png(&self) -> Vec<u8> {
+    /// Fallibly encodes the frame as PNG (RGBA8). A `0×0` framebuffer encodes as a `1×1` transparent PNG.
+    pub fn try_encode_png(&self) -> Result<Vec<u8>, png::EncodingError> {
         let mut out = Vec::new();
-        let mut enc = png::Encoder::new(&mut out, self.width, self.height);
+        let (w, h, bytes): (u32, u32, &[u8]) =
+            if self.width == 0 || self.height == 0 { (1, 1, &[0, 0, 0, 0]) } else { (self.width, self.height, &self.data) };
+        let mut enc = png::Encoder::new(&mut out, w, h);
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
-        let mut w = enc.write_header().expect("png header");
-        w.write_image_data(&self.data).expect("png data");
-        w.finish().expect("png finish");
-        out
+        let mut writer = enc.write_header()?;
+        writer.write_image_data(bytes)?;
+        writer.finish()?;
+        Ok(out)
+    }
+
+    /// Encodes the frame as PNG (RGBA8), returning an empty buffer only if encoding fails.
+    pub fn encode_png(&self) -> Vec<u8> {
+        self.try_encode_png().unwrap_or_default()
     }
 
     /// Writes the framebuffer to `path` as a PNG file.
     pub fn save_png(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
-        std::fs::write(path, self.encode_png())
+        let png = self.try_encode_png().map_err(std::io::Error::other)?;
+        std::fs::write(path, png)
     }
 
     /// Decodes PNG (RGBA8) into a frame.
