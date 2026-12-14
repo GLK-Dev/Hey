@@ -56,16 +56,27 @@ impl<Msg> Widget<Msg> for Label {
 /// The size is in physical pixels (ADR-3), so the icon is re-rasterized automatically on a scale change.
 pub struct Icon {
     name: String,
+    directional: bool,
 }
 
 impl Icon {
     /// Adds the named icon `size` px square (scaled by the theme density).
     pub fn add<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, name: &str, size: f32) -> NodeId {
+        Self::add_with_directionality(ui, parent, name, size, false)
+    }
+
+    /// Adds a directional icon (such as a forward/back arrow or chevron) that mirrors horizontally
+    /// when rendered inside a right-to-left UI or RTL subtree override.
+    pub fn add_directional<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, name: &str, size: f32) -> NodeId {
+        Self::add_with_directionality(ui, parent, name, size, true)
+    }
+
+    fn add_with_directionality<Msg: 'static>(ui: &mut Ui<Msg>, parent: NodeId, name: &str, size: f32, directional: bool) -> NodeId {
         let size = ui.env.theme.space(size);
         let mut style = Style::leaf();
         style.width = hey_layout::Dim::Px(size);
         style.height = hey_layout::Dim::Px(size);
-        ui.add_widget(parent, style, Icon { name: name.into() }, move |_| Size::new(size, size))
+        ui.add_widget(parent, style, Icon { name: name.into(), directional }, move |_| Size::new(size, size))
     }
 }
 
@@ -79,7 +90,15 @@ impl<Msg> Widget<Msg> for Icon {
         let id = env.icons.borrow_mut().get(&self.name, px, Some(color));
         if let Some(image) = id {
             let (x, y) = (rect.x + (rect.w - px as f32) / 2.0, rect.y + (rect.h - px as f32) / 2.0);
+            let flip = self.directional && env.rtl();
+            if flip {
+                let center = Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+                out.push(DrawCmd::PushTransform(hey_draw::Transform2D::scale_around(-1.0, 1.0, center)));
+            }
             out.push(DrawCmd::Image { rect: Rect::new(x, y, px as f32, px as f32), image });
+            if flip {
+                out.push(DrawCmd::PopTransform);
+            }
         }
     }
 }

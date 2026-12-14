@@ -145,3 +145,23 @@ fn golden_text_rtl() {
     }
     check_with("text_rtl", 240, 184, cmds, Some(std::sync::Arc::new(f)));
 }
+
+#[test]
+fn golden_text_marks() {
+    use hey_text::{layout, Fonts, TextStyle};
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts");
+    let mut f = Fonts::new();
+    let onest = f.add_file(format!("{root}/onest/Onest[wght].ttf")).unwrap();
+    let arabic = f.add_file(format!("{root}/notosansarabic/NotoSansArabic[wdth,wght].ttf")).unwrap();
+    let hebrew = f.add_file(format!("{root}/notosanshebrew/NotoSansHebrew[wdth,wght].ttf")).unwrap();
+    let st = TextStyle::new(vec![onest, arabic, hebrew], 26.0);
+    let lines = ["מַרְחָב שָׁלוֹם עוֹלָם", "مَرْحَبًا بِالْعَالَمِ بَّ"];
+    let mut cmds = Vec::new();
+    for (i, text) in lines.iter().enumerate() {
+        let mut st = st.clone();
+        st.max_width = Some(220.0);
+        let l = layout(&f, text, &st);
+        cmds.extend(l.to_runs(Point::new(10.0, 10.0 + i as f32 * 44.0), Color::hex(0xE6E8EE)).into_iter().map(DrawCmd::Text));
+    }
+    check_with("text_marks", 240, 108, cmds, Some(std::sync::Arc::new(f)));
+}

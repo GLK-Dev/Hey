@@ -1,9 +1,10 @@
 // Copyright (c) Vitaly Golik (mjojo)
 //
-// Large glyphs from a signed distance field atlas (R8, 128 = outline, larger = inside).
-// The quad is placed at fractional pixels and scaled from the field's em size to the text size;
-// the field is filtered by hand (bilinear over four `textureLoad`s, clamped to the glyph's own
-// rectangle) so the bind group layout stays the same as the bitmap text pipeline.
+// Large glyphs from a 3-channel Chlumský MSDF atlas (RGBA8, 128 = outline, larger = inside).
+// Sharp corners split adjacent edges across two-channel masks so `median(r, g, b)` preserves
+// crisp apexes at arbitrary display scales and under `PushTransform` magnification.
+// The field is filtered bilinearly over four `textureLoad`s clamped to the glyph's own rectangle
+// so the bind group layout stays identical to the bitmap text pipeline.
 
 const SPREAD: f32 = 8.0; // must match hey_text::SDF_SPREAD (asserted on the Rust side)
 
@@ -46,9 +47,13 @@ fn vs(@builtin(vertex_index) vi: u32, i: Glyph) -> VOut {
     return o;
 }
 
-fn texel(src: vec4<f32>, p: vec2<i32>) -> f32 {
+fn texel(src: vec4<f32>, p: vec2<i32>) -> vec3<f32> {
     let q = clamp(p, vec2<i32>(0), vec2<i32>(src.zw) - vec2<i32>(1));
-    return textureLoad(field, vec2<i32>(src.xy) + q, 0).r;
+    return textureLoad(field, vec2<i32>(src.xy) + q, 0).rgb;
+}
+
+fn median3(rgb: vec3<f32>) -> f32 {
+    return max(min(rgb.r, rgb.g), min(max(rgb.r, rgb.g), rgb.b));
 }
 
 @fragment
@@ -63,7 +68,8 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     let v10 = texel(i.src, b + vec2<i32>(1, 0));
     let v01 = texel(i.src, b + vec2<i32>(0, 1));
     let v11 = texel(i.src, b + vec2<i32>(1, 1));
-    let v = mix(mix(v00, v10, f.x), mix(v01, v11, f.x), f.y);
+    let rgb = mix(mix(v00, v10, f.x), mix(v01, v11, f.x), f.y);
+    let v = median3(rgb);
     // Signed distance in field texels, then in output pixels.
     let dist = (v * 255.0 - 128.0) / 127.0 * SPREAD / k;
     let cov = clamp(0.5 + dist, 0.0, 1.0);

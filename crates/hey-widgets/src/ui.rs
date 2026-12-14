@@ -37,6 +37,12 @@ pub struct Env {
     clock: Cell<f64>,
     /// Modifier keys held as of the last key event.
     mods: Cell<Modifiers>,
+    /// Active subtree direction override set while dispatching to a specific [`NodeId`].
+    dir_override: Cell<Option<Direction>>,
+    /// Instantaneous scroll speed (logical px/s) of the active scroll ancestor.
+    scroll_speed: Cell<f32>,
+    /// Shared per-UI drag state for interactive dock tab strips (`dock_view_interactive`).
+    pub(crate) dock_drag: RefCell<crate::dock::DockDragBoard>,
 }
 
 impl Env {
@@ -52,9 +58,19 @@ impl Env {
         self.mods.get()
     }
 
-    /// True if the UI runs right to left.
+    /// Effective layout direction of the current node (honouring subtree `Style::direction` overrides).
+    pub fn effective_direction(&self) -> Direction {
+        self.dir_override.get().unwrap_or(self.direction)
+    }
+
+    /// Instantaneous scroll speed in logical pixels per second of the enclosing scroll container.
+    pub fn scroll_speed(&self) -> f32 {
+        self.scroll_speed.get()
+    }
+
+    /// True if the current node (or root UI) runs right to left.
     pub fn rtl(&self) -> bool {
-        self.direction.is_rtl()
+        self.effective_direction().is_rtl()
     }
 
     /// Mirrors `r` horizontally inside `within` when the UI is right to left; unchanged otherwise.
@@ -116,6 +132,12 @@ pub trait Widget<Msg> {
     fn press(&mut self, _env: &Env, _rect: Rect, _pos: Point, _clicks: u32, _sink: &MsgSink<Msg>) {}
     /// Pointer motion with the button held (capture: delivered to the pressed widget even outside it).
     fn drag(&mut self, _env: &Env, _rect: Rect, _pos: Point, _sink: &MsgSink<Msg>) {}
+    /// Left button release after a press on this widget (delivered even if the pointer left `rect`).
+    fn release(&mut self, _env: &Env, _rect: Rect, _pos: Point, _sink: &MsgSink<Msg>) {}
+    /// True when the widget drives its own continuous state transition (skipping `Ui`'s `DisplayList` crossfade).
+    fn own_state_transition(&self) -> bool {
+        false
+    }
     /// Mouse wheel (`dy` < 0 is down, in logical px, see `UiEvent::Wheel`); `true` means handled.
     fn wheel(&mut self, _env: &Env, _rect: Rect, _dx: f32, _dy: f32) -> bool {
         false
@@ -276,10 +298,12 @@ pub struct Ui<Msg> {
     smooth_scroll: bool,
     /// Running smooth scrolls per container: horizontal and vertical axis.
     scrolls: HashMap<NodeId, (Scroller, Scroller)>,
-    /// Nodes whose subtree glides to its new position when layout moves it (see [`crate::View::morph`]).
-    morph_nodes: HashSet<NodeId>,
-    /// Painted position of every morphing key, in content coordinates (scroll offsets removed).
-    morphs: HashMap<Key, Motion<Point>>,
+    /// Nodes whose subtree morphs across layout and visual changes (see [`crate::View::morph`]).
+    morph_nodes: HashMap<NodeId, MorphSpec>,
+    /// Spring state of every morphing key (position, size, chamfer, Oklab colour, and group opacity).
+    morphs: HashMap<Key, MorphState>,
+    /// Decaying scroll speed impulses (logical px/s) from immediate wheel / scrollbar drags per scroll container.
+    scroll_impulses: HashMap<NodeId, f32>,
     /// Display-list inspector; `None` (the default) costs nothing.
     inspector: Option<inspect::Inspector>,
     /// Dev status bar drawn over the frame (time-travel scrubber); `None` costs nothing.
@@ -313,6 +337,50 @@ pub struct FrameStats {
     pub frames: u64,
 }
 
+/// Configuration for a morphing node (set by [`crate::View::morph`], [`crate::View::morph_opacity`], etc.).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MorphSpec {
+    pub(crate) target_opacity: f32,
+    pub(crate) enter_opacity: Option<f32>,
+}
+
+impl Default for MorphSpec {
+    fn default() -> Self {
+        Self { target_opacity: 1.0, enter_opacity: None }
+    }
+}
+
+/// Spring-animated properties of a keyed morphing subtree.
+struct MorphState {
+    origin: Motion<Point>,
+    size: Motion<Size>,
+    chamfer: Option<Motion<f32>>,
+    color: Option<Motion<hey_core::Oklab>>,
+    opacity: Motion<f32>,
+}
+
+impl MorphState {
+    fn tick(&mut self, dt_ms: f32) {
+        self.origin.tick(dt_ms);
+        self.size.tick(dt_ms);
+        if let Some(c) = &mut self.chamfer {
+            c.tick(dt_ms);
+        }
+        if let Some(col) = &mut self.color {
+            col.tick(dt_ms);
+        }
+        self.opacity.tick(dt_ms);
+    }
+
+    fn is_settled(&self) -> bool {
+        self.origin.is_settled()
+            && self.size.is_settled()
+            && self.chamfer.as_ref().is_none_or(Motion::is_settled)
+            && self.color.as_ref().is_none_or(Motion::is_settled)
+            && self.opacity.is_settled()
+    }
+}
+
 /// Crossfade from the previous visual state of a node to its current one.
 struct Fade {
     from: WidgetState,
@@ -343,6 +411,9 @@ impl<Msg: 'static> Ui<Msg> {
                 locale: "en-US".to_string(),
                 clock: Cell::new(0.0),
                 mods: Cell::new(Modifiers::default()),
+                dir_override: Cell::new(None),
+                scroll_speed: Cell::new(0.0),
+                dock_drag: RefCell::default(),
             }),
             sink,
             nodes: HashMap::new(),
@@ -362,8 +433,9 @@ impl<Msg: 'static> Ui<Msg> {
             fades: HashMap::new(),
             smooth_scroll: false,
             scrolls: HashMap::new(),
-            morph_nodes: HashSet::new(),
+            morph_nodes: HashMap::new(),
             morphs: HashMap::new(),
+            scroll_impulses: HashMap::new(),
             inspector: None,
             note: None,
             stats: FrameStats::default(),
@@ -400,6 +472,9 @@ impl<Msg: 'static> Ui<Msg> {
             locale,
             clock: Cell::new(self.env.clock.get()),
             mods: Cell::new(self.env.mods.get()),
+            dir_override: Cell::new(None),
+            scroll_speed: Cell::new(0.0),
+            dock_drag: RefCell::new(self.env.dock_drag.take()),
         });
     }
 
@@ -832,27 +907,60 @@ impl<Msg: 'static> Ui<Msg> {
         }
     }
 
+    /// Effective instantaneous scroll speed (logical px/s) affecting `id` from any scrolling ancestor.
+    fn scroll_speed_of(&self, id: NodeId) -> f32 {
+        let mut best = 0.0f32;
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            if let Some((sx, sy)) = self.scrolls.get(&c) {
+                best = best.max(sx.velocity().hypot(sy.velocity()));
+            }
+            if let Some(&imp) = self.scroll_impulses.get(&c) {
+                best = best.max(imp);
+            }
+            cur = self.tree.parent(c);
+        }
+        best
+    }
+
+    fn push_node_env(&self, id: NodeId) -> (Option<Direction>, f32) {
+        let prev = (self.env.dir_override.get(), self.env.scroll_speed.get());
+        self.env.dir_override.set(Some(self.tree.direction_of(id)));
+        self.env.scroll_speed.set(self.scroll_speed_of(id));
+        prev
+    }
+
+    fn pop_node_env(&self, prev: (Option<Direction>, f32)) {
+        self.env.dir_override.set(prev.0);
+        self.env.scroll_speed.set(prev.1);
+    }
+
     fn click(&mut self, id: NodeId, pos: Point) {
         let rect = self.tree.rect(id);
+        let prev = self.push_node_env(id);
         let env = self.env.clone();
         if let Some(n) = self.nodes.get_mut(&id) {
             if !n.disabled {
                 n.widget.click(&env, rect, pos, &self.sink);
             }
         }
+        self.pop_node_env(prev);
     }
 
     /// Calls a widget method with context; `true` if the widget exists and is enabled.
     fn with_widget(&mut self, id: NodeId, f: impl FnOnce(&mut dyn Widget<Msg>, &Env, Rect, &MsgSink<Msg>)) -> bool {
         let rect = self.tree.rect(id);
+        let prev = self.push_node_env(id);
         let env = self.env.clone();
-        match self.nodes.get_mut(&id) {
+        let res = match self.nodes.get_mut(&id) {
             Some(n) if !n.disabled => {
                 f(n.widget.as_mut(), &env, rect, &self.sink);
                 true
             }
             _ => false,
-        }
+        };
+        self.pop_node_env(prev);
+        res
     }
 
     fn key_to(&mut self, id: NodeId, code: &str, mods: Modifiers) -> bool {
@@ -922,6 +1030,15 @@ impl<Msg: 'static> Ui<Msg> {
         for m in self.morphs.values_mut() {
             m.tick(dt_ms);
         }
+        if self.env.theme.fast_ms <= 0.0 {
+            self.scroll_impulses.clear();
+        } else {
+            let decay = (-dt_ms.max(0.0) / 110.0).exp();
+            self.scroll_impulses.retain(|_, v| {
+                *v *= decay;
+                *v >= 1.0
+            });
+        }
         for (_, e) in self.hover_fx.iter_mut().chain(self.focus_fx.iter_mut()) {
             *e += dt_ms;
         }
@@ -954,8 +1071,14 @@ impl<Msg: 'static> Ui<Msg> {
             || focus
             || !self.fades.is_empty()
             || !self.scrolls.is_empty()
+            || !self.scroll_impulses.is_empty()
             || self.morphs.values().any(|m| !m.is_settled())
-            || self.nodes.values().any(|n| n.widget.transitioning(&self.env))
+            || self.nodes.iter().any(|(&id, n)| {
+                let prev = self.push_node_env(id);
+                let tr = n.widget.transitioning(&self.env);
+                self.pop_node_env(prev);
+                tr
+            })
             || self.overlays.iter().any(|o| o.widget.transitioning(&self.env))
     }
 
@@ -971,12 +1094,26 @@ impl<Msg: 'static> Ui<Msg> {
     }
 
     /// Turns layout morphing on or off for one node (what [`crate::View::morph`] sets during reconciliation).
-    /// The node must carry a key (be built from a [`crate::View`]); see `View::morph` for the limits.
+    /// The node must carry a key (be built from a [`crate::View`]); see `View::morph` for details.
     pub fn set_morph(&mut self, id: NodeId, on: bool) {
-        if on {
-            self.morph_nodes.insert(id);
-        } else {
-            self.morph_nodes.remove(&id);
+        self.set_morph_spec(id, on.then(MorphSpec::default));
+    }
+
+    /// Sets the target morph group opacity (`0.0..=1.0`) for a keyed node, enabling layout morphing.
+    pub fn set_morph_opacity(&mut self, id: NodeId, opacity: f32) {
+        let clamped = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
+        let entry = self.morph_nodes.entry(id).or_default();
+        entry.target_opacity = clamped;
+    }
+
+    pub(crate) fn set_morph_spec(&mut self, id: NodeId, spec: Option<MorphSpec>) {
+        match spec {
+            Some(s) => {
+                self.morph_nodes.insert(id, s);
+            }
+            None => {
+                self.morph_nodes.remove(&id);
+            }
         }
     }
 
@@ -988,32 +1125,88 @@ impl<Msg: 'static> Ui<Msg> {
         let mut p = self.tree.parent(id);
         while let Some(a) = p {
             let s = self.tree.scroll(a);
-            x += s.x;
+            x += if self.tree.direction_of(a).is_rtl() { -s.x } else { s.x };
             y += s.y;
             p = self.tree.parent(a);
         }
         Point::new(x, y)
     }
 
-    /// Starts (or retargets) the morph of a keyed node and returns how far its subtree must be moved from
-    /// the layout position this frame. `None` when the node does not morph or its key was already painted.
-    fn morph_offset(&mut self, id: NodeId, seen: &mut HashSet<Key>) -> Option<(f32, f32)> {
-        if !self.morph_nodes.contains(&id) {
-            return None;
-        }
+    /// Starts (or retargets) the full morph state (origin, size, opacity) of a keyed node.
+    /// Returns `(key, layout_rect, morphed_rect, current_opacity)` when active.
+    fn morph_begin(&mut self, id: NodeId, seen: &mut HashSet<Key>) -> Option<(Key, Rect, Rect, f32)> {
+        let spec = *self.morph_nodes.get(&id)?;
         let key = self.keys.get(&id)?.0.clone();
         if !seen.insert(key.clone()) {
             return None;
         }
         let origin = self.content_origin(id);
-        let m = self.morphs.entry(key).or_insert_with(|| Motion::new(origin));
-        if self.env.theme.fast_ms <= 0.0 {
-            m.jump(origin);
-        } else {
-            m.set_target(origin);
+        let rect = self.tree.rect(id);
+        let size = rect.size();
+        let reduced = self.env.theme.fast_ms <= 0.0;
+
+        let st = match self.morphs.entry(key.clone()) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                let init_op = if reduced { spec.target_opacity } else { spec.enter_opacity.unwrap_or(spec.target_opacity) };
+                let mut opacity = Motion::new(init_op).with_rest(0.002, 0.02);
+                if !reduced {
+                    opacity.set_target(spec.target_opacity);
+                }
+                v.insert(MorphState { origin: Motion::new(origin), size: Motion::new(size), chamfer: None, color: None, opacity })
+            }
+            std::collections::hash_map::Entry::Occupied(o) => {
+                let st = o.into_mut();
+                if reduced {
+                    st.origin.jump(origin);
+                    st.size.jump(size);
+                    st.opacity.jump(spec.target_opacity);
+                } else {
+                    st.origin.set_target(origin);
+                    st.size.set_target(size);
+                    st.opacity.set_target(spec.target_opacity);
+                }
+                st
+            }
+        };
+
+        let cur_origin = st.origin.value();
+        let cur_size = st.size.value();
+        let morphed_rect =
+            Rect::new(rect.x + (cur_origin.x - origin.x), rect.y + (cur_origin.y - origin.y), cur_size.w.max(0.0), cur_size.h.max(0.0));
+        let alpha = st.opacity.value().clamp(0.0, 1.0);
+        Some((key, rect, morphed_rect, alpha))
+    }
+
+    fn morph_finish(&mut self, key: &Key, start: usize, layout_rect: Rect, morphed_rect: Rect, pop_layer: bool, out: &mut DisplayList) {
+        let reduced = self.env.theme.fast_ms <= 0.0;
+        let surface = out.primary_surface_from(start);
+        let (chamfer_override, color_override) = match self.morphs.get_mut(key) {
+            Some(st) => {
+                if let Some((target_ch, target_fill)) = surface {
+                    match &mut st.chamfer {
+                        None => st.chamfer = Some(Motion::new(target_ch).with_rest(0.05, 1.0)),
+                        Some(m) if reduced => m.jump(target_ch),
+                        Some(m) => m.set_target(target_ch),
+                    }
+                    let target_lab = target_fill.to_oklab();
+                    match &mut st.color {
+                        None => st.color = Some(Motion::new(target_lab).with_rest(0.002, 0.02)),
+                        Some(m) if reduced => m.jump(target_lab),
+                        Some(m) => m.set_target(target_lab),
+                    }
+                }
+                let ch = st.chamfer.as_ref().filter(|m| !m.is_settled()).map(|m| m.value().max(0.0));
+                let col = st.color.as_ref().filter(|m| !m.is_settled()).map(|m| m.value().to_oklch().to_color());
+                (ch, col)
+            }
+            None => (None, None),
+        };
+        if morphed_rect != layout_rect || chamfer_override.is_some() || color_override.is_some() {
+            out.morph_from(start, layout_rect, morphed_rect, chamfer_override, color_override);
         }
-        let v = m.value();
-        Some((v.x - origin.x, v.y - origin.y))
+        if pop_layer {
+            out.push(DrawCmd::PopLayer);
+        }
     }
 
     /// Animates wheel scrolling with a spring instead of jumping (off by default).
@@ -1139,11 +1332,12 @@ impl<Msg: 'static> Ui<Msg> {
         let mut stack = vec![self.trap.unwrap_or_else(|| self.tree.root())];
         while let Some(id) = stack.pop() {
             let rect = self.tree.rect(id);
-            if let Some(n) = self.nodes.get_mut(&id) {
-                if !n.disabled && n.widget.shortcut(&env, rect, code, mods, &self.sink) {
-                    self.shortcut_hit = true;
-                    return true;
-                }
+            let prev = self.push_node_env(id);
+            let hit = self.nodes.get_mut(&id).is_some_and(|n| !n.disabled && n.widget.shortcut(&env, rect, code, mods, &self.sink));
+            self.pop_node_env(prev);
+            if hit {
+                self.shortcut_hit = true;
+                return true;
             }
             stack.extend(self.tree.children(id).iter().rev().copied());
         }
@@ -1156,10 +1350,11 @@ impl<Msg: 'static> Ui<Msg> {
         let mut cur = Some(id);
         while let Some(id) = cur {
             let rect = self.tree.rect(id);
-            if let Some(n) = self.nodes.get_mut(&id) {
-                if !n.disabled && n.widget.context_menu(&env, rect, pos, &self.sink) {
-                    return true;
-                }
+            let prev = self.push_node_env(id);
+            let hit = self.nodes.get_mut(&id).is_some_and(|n| !n.disabled && n.widget.context_menu(&env, rect, pos, &self.sink));
+            self.pop_node_env(prev);
+            if hit {
+                return true;
             }
             cur = self.tree.parent(id);
         }
@@ -1172,7 +1367,7 @@ impl<Msg: 'static> Ui<Msg> {
         let Some(n) = self.nodes.get(&f) else { return false };
         let r = n.widget.focus_rect(self.tree.rect(f));
         let dx = r.w.min(16.0);
-        let x = if self.env.rtl() { r.x + r.w - dx } else { r.x + dx };
+        let x = if self.tree.direction_of(f).is_rtl() { r.x + r.w - dx } else { r.x + dx };
         self.context_menu(f, Point::new(x, r.y + r.h.min(16.0)))
     }
 
@@ -1206,9 +1401,11 @@ impl<Msg: 'static> Ui<Msg> {
             UiEvent::Wheel { pos, dx, dy } => match self.tree.hit_test(*pos) {
                 Some(id) => {
                     let rect = self.tree.rect(id);
+                    let prev = self.push_node_env(id);
                     let env = self.env.clone();
-                    (self.enabled(id) && self.nodes.get_mut(&id).is_some_and(|n| n.widget.wheel(&env, rect, *dx, *dy)))
-                        || self.scroll_ancestors(id, *dx, *dy)
+                    let handled = self.enabled(id) && self.nodes.get_mut(&id).is_some_and(|n| n.widget.wheel(&env, rect, *dx, *dy));
+                    self.pop_node_env(prev);
+                    handled || self.scroll_ancestors(id, *dx, *dy)
                 }
                 _ => false,
             },
@@ -1246,8 +1443,9 @@ impl<Msg: 'static> Ui<Msg> {
                 let hit = self.tree.hit_test(*pos);
                 self.set_hover(hit);
                 let pressed = self.pressed.take();
-                if let (Some(p), Some(h)) = (pressed, hit) {
-                    if p == h {
+                if let Some(p) = pressed {
+                    self.with_widget(p, |w, env, rect, sink| w.release(env, rect, *pos, sink));
+                    if hit == Some(p) {
                         self.click(p, *pos);
                     }
                 }
@@ -1260,7 +1458,7 @@ impl<Msg: 'static> Ui<Msg> {
                 }
                 c if self.focus.is_some_and(|f| self.key_to(f, c, *mods)) => true,
                 c @ ("ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight") if !mods.ctrl && !mods.alt && !mods.shift => {
-                    let rtl = self.env.rtl();
+                    let rtl = self.focus.map_or_else(|| self.env.rtl(), |f| self.tree.direction_of(f).is_rtl());
                     let forward = match c {
                         "ArrowDown" => true,
                         "ArrowUp" => false,
@@ -1385,7 +1583,7 @@ impl<Msg: 'static> Ui<Msg> {
         enum Step {
             Enter(NodeId),
             ClipLeave(NodeId),
-            MorphLeave { start: usize, dx: f32, dy: f32 },
+            MorphLeave { key: Key, start: usize, layout_rect: Rect, morphed_rect: Rect, pop_layer: bool },
         }
         let mut out = DisplayList::new();
         let mut seen = HashSet::new();
@@ -1397,26 +1595,34 @@ impl<Msg: 'static> Ui<Msg> {
                     self.paint_scroll_leave(id, &mut out);
                     continue;
                 }
-                Step::MorphLeave { start, dx, dy } => {
-                    out.translate_from(start, dx, dy);
+                Step::MorphLeave { key, start, layout_rect, morphed_rect, pop_layer } => {
+                    self.morph_finish(&key, start, layout_rect, morphed_rect, pop_layer, &mut out);
                     continue;
                 }
             };
-            if let Some((dx, dy)) = self.morph_offset(id, &mut seen) {
-                // Pushed first so it pops last: the whole subtree, scrollbars included, is moved.
-                stack.push(Step::MorphLeave { start: out.len(), dx, dy });
+            if let Some((key, layout_rect, morphed_rect, alpha)) = self.morph_begin(id, &mut seen) {
+                let pop_layer = alpha < 0.999;
+                if pop_layer {
+                    out.push(DrawCmd::PushLayer { opacity: alpha, blend: hey_draw::BlendMode::Normal });
+                }
+                // Pushed first so it pops last: the whole subtree, scrollbars included, is morphed.
+                stack.push(Step::MorphLeave { key, start: out.len(), layout_rect, morphed_rect, pop_layer });
             }
             let rect = self.tree.rect(id);
             if self.nodes.contains_key(&id) {
                 let st = self.state_of(id);
-                self.track_state(id, st);
+                let own_tr = self.nodes[&id].widget.own_state_transition();
+                if !own_tr {
+                    self.track_state(id, st);
+                }
+                let prev_env = self.push_node_env(id);
                 let n = &self.nodes[&id];
                 let ring = n.widget.focus_rect(rect);
                 let hover_fx = self.hover_fx.filter(|&(h, _)| h == id).map(|(_, e)| e);
                 if let Some(e) = hover_fx {
                     self.paint_hover(ring, e, true, &mut out);
                 }
-                match self.fades.get(&id) {
+                match self.fades.get(&id).filter(|_| !own_tr) {
                     Some(f) => {
                         let (mut a, mut b) = (DisplayList::new(), DisplayList::new());
                         n.widget.paint(&self.env, rect, f.from, &mut a);
@@ -1434,6 +1640,7 @@ impl<Msg: 'static> Ui<Msg> {
                     let e = self.focus_fx.filter(|&(f, _)| f == id).map_or(f32::INFINITY, |(_, e)| e);
                     self.paint_focus(ring, e, &mut out);
                 }
+                self.pop_node_env(prev_env);
             }
             if self.tree.style(id).is_some_and(|s| s.clip) {
                 out.push(DrawCmd::ClipPush(rect));
@@ -1446,6 +1653,7 @@ impl<Msg: 'static> Ui<Msg> {
         self.fades.retain(|id, _| self.nodes.contains_key(id));
         let tree = &self.tree;
         self.scrolls.retain(|&id, _| tree.style(id).is_some());
+        self.scroll_impulses.retain(|&id, _| tree.style(id).is_some());
         self.queue.0.borrow_mut().viewport = viewport;
         self.apply_queue();
         let top = self.top_interactive();
@@ -1519,7 +1727,14 @@ impl<Msg: 'static> Ui<Msg> {
         while let Some(c) = cur {
             if let Some(st) = self.tree.style(c) {
                 let (sx, sy) = (st.scroll_x, st.scroll_y);
-                if (sy || sx) && self.scroll_one(c, smooth, if sx { -dx } else { 0.0 }, if sy { -dy } else { 0.0 }) {
+                let h_dx = if !sx {
+                    0.0
+                } else if self.tree.direction_of(c).is_rtl() {
+                    dx
+                } else {
+                    -dx
+                };
+                if (sy || sx) && self.scroll_one(c, smooth, h_dx, if sy { -dy } else { 0.0 }) {
                     return true;
                 }
             }
@@ -1529,10 +1744,27 @@ impl<Msg: 'static> Ui<Msg> {
     }
 
     /// Scrolls one container, immediately or through its spring; true if the offset (or its target) changed.
+    fn record_scroll_impulse(&mut self, id: NodeId, dx: f32, dy: f32) {
+        if self.env.theme.fast_ms <= 0.0 {
+            return;
+        }
+        let speed = (dx.hypot(dy) * 16.0).min(4_000.0);
+        if speed >= 1.0 {
+            let entry = self.scroll_impulses.entry(id).or_insert(0.0);
+            *entry = (*entry + speed).min(4_000.0);
+        }
+    }
+
     fn scroll_one(&mut self, id: NodeId, smooth: bool, dx: f32, dy: f32) -> bool {
         if !smooth {
             self.stop_scroll(id);
-            return self.tree.scroll_by(id, dx, dy);
+            let before = self.tree.scroll(id);
+            let moved = self.tree.scroll_by(id, dx, dy);
+            if moved {
+                let after = self.tree.scroll(id);
+                self.record_scroll_impulse(id, after.x - before.x, after.y - before.y);
+            }
+            return moved;
         }
         let (pos, max) = (self.tree.scroll(id), self.tree.max_scroll(id));
         let (x, y) = self.scrolls.entry(id).or_insert_with(|| (Scroller::new(pos.x), Scroller::new(pos.y)));
@@ -1564,7 +1796,10 @@ impl<Msg: 'static> Ui<Msg> {
                 }
                 if bar.track.contains(pos) {
                     self.stop_scroll(c);
-                    let dir = if bar.axis(pos) < bar.axis(Point::new(bar.thumb.x, bar.thumb.y)) { -1.0 } else { 1.0 };
+                    let mut dir = if bar.axis(pos) < bar.axis(Point::new(bar.thumb.x, bar.thumb.y)) { -1.0 } else { 1.0 };
+                    if !bar.vertical && bar.rtl {
+                        dir = -dir;
+                    }
                     let d = dir * bar.view;
                     if bar.vertical {
                         self.tree.scroll_by(c, 0.0, d);
@@ -1585,7 +1820,11 @@ impl<Msg: 'static> Ui<Msg> {
         let cur = self.tree.scroll(id);
         let off = bar.offset_for(bar.axis(pos), grab, if vertical { max.y } else { max.x });
         let (dx, dy) = if vertical { (0.0, off - cur.y) } else { (off - cur.x, 0.0) };
-        self.tree.scroll_by(id, dx, dy)
+        let moved = self.tree.scroll_by(id, dx, dy);
+        if moved {
+            self.record_scroll_impulse(id, dx, dy);
+        }
+        moved
     }
 
     /// Focus ring of `rect`, `elapsed` ms after the node gained focus, in the theme's focus style.

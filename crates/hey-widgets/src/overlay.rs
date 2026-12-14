@@ -91,7 +91,9 @@ impl<Msg: 'static> Widget<Msg> for Menu<Msg> {
                 out.push(DrawCmd::fill(Rect::new(rect.x + 1.0, y, rect.w - 2.0, rh), p.selection));
             }
             let l = layout(&env.fonts, s, &text_style(env, None, false));
-            push_text(env, s, Point::new(rect.x + env.theme.space(10.0), y + (rh - l.height) / 2.0), p.text, out);
+            let pad_x = env.theme.space(10.0);
+            let tx = if env.rtl() { rect.right() - pad_x - l.width } else { rect.x + pad_x };
+            push_text(env, s, Point::new(tx, y + (rh - l.height) / 2.0), p.text, out);
         }
     }
     fn focusable(&self) -> bool {
@@ -200,9 +202,12 @@ impl<Msg: 'static> Widget<Msg> for Dropdown<Msg> {
         let color = if state.disabled() { p.text_disabled } else { p.text };
         let s = self.items.get(self.selected.get()).map(String::as_str).unwrap_or("");
         let l = layout(&env.fonts, s, &text_style(env, None, false));
-        push_text(env, s, Point::new(rect.x + env.theme.space(10.0), rect.y + (rect.h - l.height) / 2.0), color, out);
-        // chevron ▾
-        let (cx, cy, k) = (rect.right() - env.theme.space(14.0), rect.y + rect.h / 2.0, env.theme.space(4.0));
+        let pad_x = env.theme.space(10.0);
+        let tx = if env.rtl() { rect.right() - pad_x - l.width } else { rect.x + pad_x };
+        push_text(env, s, Point::new(tx, rect.y + (rect.h - l.height) / 2.0), color, out);
+        // chevron ▾ (sits at the trailing edge: right in LTR, left in RTL)
+        let cx = if env.rtl() { rect.x + env.theme.space(14.0) } else { rect.right() - env.theme.space(14.0) };
+        let (cy, k) = (rect.y + rect.h / 2.0, env.theme.space(4.0));
         out.push(DrawCmd::Line { a: Point::new(cx - k, cy - k / 2.0), b: Point::new(cx, cy + k / 2.0), width: 1.5, color });
         out.push(DrawCmd::Line { a: Point::new(cx, cy + k / 2.0), b: Point::new(cx + k, cy - k / 2.0), width: 1.5, color });
     }

@@ -21,7 +21,7 @@ pub use fonts::{
     system_fallback_paths, FontAxis, FontError, FontId, FontVariation, Fonts, GlyphBitmap, LineMetrics, SDF_EM_PX, SDF_SPREAD,
 };
 pub use layout::{layout, measure, Align, Layout, Line, PlacedGlyph, TextStyle};
-pub use outline::GlyphSdf;
+pub use outline::{GlyphMsdf, GlyphSdf};
 
 #[cfg(test)]
 mod tests {

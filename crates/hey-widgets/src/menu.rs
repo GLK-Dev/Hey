@@ -459,13 +459,19 @@ impl<Msg: 'static> Widget<Msg> for MenuPopup<Msg> {
                 p.text
             };
             if it.checked == Some(true) {
-                // A check mark in the start column.
+                // A check mark in the start column, mirrored horizontally in RTL.
                 let c = env.flip(Rect::new(r.x + pad(env), y, check_w(env) - 4.0, rh), r);
                 let (cx, cy, k) = (c.x + c.w / 2.0, c.y + rh / 2.0, env.theme.space(3.5));
-                out.push(DrawCmd::Line { a: Point::new(cx - k, cy), b: Point::new(cx - k / 3.0, cy + k * 0.7), width: 1.5, color });
+                let dir = if env.rtl() { -1.0 } else { 1.0 };
                 out.push(DrawCmd::Line {
-                    a: Point::new(cx - k / 3.0, cy + k * 0.7),
-                    b: Point::new(cx + k, cy - k * 0.8),
+                    a: Point::new(cx - dir * k, cy),
+                    b: Point::new(cx - dir * (k / 3.0), cy + k * 0.7),
+                    width: 1.5,
+                    color,
+                });
+                out.push(DrawCmd::Line {
+                    a: Point::new(cx - dir * (k / 3.0), cy + k * 0.7),
+                    b: Point::new(cx + dir * k, cy - k * 0.8),
                     width: 1.5,
                     color,
                 });

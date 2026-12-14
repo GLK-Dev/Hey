@@ -147,3 +147,72 @@ fn reduced_motion_moves_immediately() {
     plain.reconcile(root, column(&["B", "A"], false));
     assert_eq!(now, pixels(&mut plain));
 }
+
+struct SurfaceBox {
+    fill: hey_core::Color,
+    chamfer: f32,
+}
+
+impl hey_widgets::Widget<()> for SurfaceBox {
+    fn paint(&self, _env: &hey_widgets::Env, rect: hey_core::Rect, _state: hey_style::WidgetState, out: &mut hey_draw::DisplayList) {
+        out.push(DrawCmd::Rect { rect, fill: self.fill, border: None, chamfer: self.chamfer, shadow: None });
+    }
+}
+
+#[test]
+fn morphs_size_chamfer_oklab_colour_and_group_opacity_without_bleeding() {
+    let card = |w: f32, h: f32, chamfer: f32, hex: u32, opacity: f32| -> Vec<View<()>> {
+        let fill = hey_core::Color::hex(hex);
+        let inner = View::leaf("inner", hex, move |ui, p| {
+            let st = Style::leaf().size(40.0, 20.0);
+            ui.add_widget(p, st, SurfaceBox { fill, chamfer: 0.0 }, move |_| Size::new(40.0, 20.0))
+        });
+        vec![View::widget("card", Style::column().size(w, h), (chamfer.to_bits(), hex), move |_| SurfaceBox { fill, chamfer }, vec![inner])
+            .morph_opacity(opacity)]
+    };
+
+    let mut ui = setup(Theme::dark());
+    let root = ui.root();
+    ui.reconcile(root, card(80.0, 40.0, 2.0, 0x1E88E5, 1.0));
+    let initial = ui.paint(VIEW);
+    assert!(!initial.cmds().iter().any(|c| matches!(c, DrawCmd::PushLayer { .. })), "opaque resting morph emits no offscreen layer");
+
+    // Retarget size (80x40 -> 180x90), chamfer (2 -> 18), colour (blue -> coral), and opacity (1.0 -> 0.45).
+    ui.reconcile(root, card(180.0, 90.0, 18.0, 0xFF7043, 0.45));
+    ui.paint(VIEW);
+    assert!(ui.animating());
+    ui.tick(32.0);
+    let mid = ui.paint(VIEW);
+
+    let layer_op = mid.cmds().iter().find_map(|c| match c {
+        DrawCmd::PushLayer { opacity, .. } => Some(*opacity),
+        _ => None,
+    });
+    assert!(layer_op.is_some_and(|a| a > 0.45 && a < 1.0), "expected intermediate PushLayer opacity, got {layer_op:?}");
+    assert!(mid.cmds().iter().any(|c| matches!(c, DrawCmd::PopLayer)));
+
+    let (mid_rect, mid_chamfer, mid_fill) = mid
+        .cmds()
+        .iter()
+        .find_map(|c| match c {
+            DrawCmd::Rect { rect, chamfer, fill, .. } => Some((*rect, *chamfer, *fill)),
+            _ => None,
+        })
+        .expect("primary rect");
+    assert!(mid_rect.w > 82.0 && mid_rect.w < 178.0, "intermediate width {}", mid_rect.w);
+    assert!(mid_rect.h > 41.0 && mid_rect.h < 89.0, "intermediate height {}", mid_rect.h);
+    assert!(mid_chamfer > 2.5 && mid_chamfer < 17.5, "intermediate chamfer {mid_chamfer}");
+    assert_ne!(mid_fill, hey_core::Color::hex(0x1E88E5));
+    assert_ne!(mid_fill, hey_core::Color::hex(0xFF7043));
+
+    // Verify group opacity isolation (zero internal alpha bleeding): overlapping same-colour parent & child
+    // inside PushLayer render identically across the child overlap and the parent-only region!
+    settle(&mut ui);
+    let fb = ui.render(VIEW);
+    let at = |x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * fb.width + x) * 4) as usize;
+        [fb.data[i], fb.data[i + 1], fb.data[i + 2], fb.data[i + 3]]
+    };
+    // (10, 10) is covered by BOTH parent SurfaceBox AND child SurfaceBox; (120, 60) is parent SurfaceBox only.
+    assert_eq!(at(10, 10), at(120, 60), "PushLayer prevents internal alpha bleeding on overlapping children");
+}

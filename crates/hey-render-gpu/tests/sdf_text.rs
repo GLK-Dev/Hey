@@ -96,3 +96,34 @@ fn sdf_off_keeps_exact_parity() {
     let max = cpu.iter().zip(&gpu).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
     assert!(max <= 3, "bitmap path must match the CPU renderer (max diff {max})");
 }
+
+#[test]
+fn msdf_text_under_magnified_transform_stays_crisp() {
+    let (f, id) = fonts();
+    let fonts = Arc::new(f);
+    let mut gpu = match GpuRenderer::new_headless(W, H) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("sdf_text: skipped ({e})");
+            return;
+        }
+    };
+    let mut st = TextStyle::new(vec![id], 56.0);
+    st.wrap = false;
+    let l = layout(&fonts, "AVMW", &st);
+    let mut list = DisplayList::new();
+    list.push(DrawCmd::PushTransform(hey_draw::Transform2D::scale_around(1.35, 1.35, Point::new(20.0, 20.0))));
+    for run in l.to_runs(Point::new(24.0, 28.0), Color::hex(0xFFFFFF)) {
+        list.push(DrawCmd::Text(run));
+    }
+    list.push(DrawCmd::PopTransform);
+
+    let vp = Viewport { width: W, height: H, scale: 1.0 };
+    gpu.clear_color = Color::hex(0x000000);
+    gpu.fonts = Some(fonts.clone());
+    gpu.set_sdf_text(Some(48.0));
+    gpu.render(&list, vp);
+    let px = red(&gpu.read_pixels());
+    let lit = px.iter().filter(|&&v| v > 128).count();
+    assert!(lit > 800, "magnified MSDF text should render crisp strokes (lit={lit})");
+}

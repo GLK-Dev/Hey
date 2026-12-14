@@ -182,6 +182,24 @@ impl Animatable for Rect {
     }
 }
 
+impl Animatable for hey_core::Oklab {
+    const DIM: usize = 4;
+    fn get(&self, i: usize) -> f32 {
+        [self.l, self.a, self.b, self.alpha][i]
+    }
+    fn set(&mut self, i: usize, v: f32) {
+        match i {
+            0 => self.l = v,
+            1 => self.a = v,
+            2 => self.b = v,
+            _ => self.alpha = v,
+        }
+    }
+    fn zero() -> Self {
+        hey_core::Oklab::default()
+    }
+}
+
 /// A value that springs toward a target.
 ///
 /// ```

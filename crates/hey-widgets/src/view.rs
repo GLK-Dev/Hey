@@ -2,7 +2,7 @@
 
 //! Declarative tree description and reconciliation (reconcile) with the live `Ui` by `Key`.
 
-use crate::ui::{Ui, Widget};
+use crate::ui::{MorphSpec, Ui, Widget};
 use hey_core::{Key, NodeId};
 use hey_layout::Style;
 use std::collections::hash_map::DefaultHasher;
@@ -23,7 +23,7 @@ enum Kind<Msg> {
 pub struct View<Msg> {
     key: Key,
     kind: Kind<Msg>,
-    morph: bool,
+    morph: Option<MorphSpec>,
 }
 
 /// Container marker in `Ui::keys` (a leaf hash is always odd, a widget container's is even and not 0).
@@ -39,12 +39,12 @@ impl<Msg: 'static> View<Msg> {
     pub fn leaf(key: impl Into<Key>, props: impl Hash, build: impl FnOnce(&mut Ui<Msg>, NodeId) -> NodeId + 'static) -> Self {
         let mut h = DefaultHasher::new();
         props.hash(&mut h);
-        View { key: key.into(), kind: Kind::Leaf { hash: h.finish() | 1, build: Box::new(build) }, morph: false }
+        View { key: key.into(), kind: Kind::Leaf { hash: h.finish() | 1, build: Box::new(build) }, morph: None }
     }
 
     /// Layout container with `style` around `children`.
     pub fn container(key: impl Into<Key>, style: Style, children: Vec<View<Msg>>) -> Self {
-        View { key: key.into(), kind: Kind::Container { style, children }, morph: false }
+        View { key: key.into(), kind: Kind::Container { style, children }, morph: None }
     }
 
     /// Container that also has a widget of its own, such as a splitter that drags the gap between
@@ -61,19 +61,38 @@ impl<Msg: 'static> View<Msg> {
         let mut h = DefaultHasher::new();
         props.hash(&mut h);
         let build: BuildWidget<Msg> = Box::new(move |ui| Box::new(build(ui)));
-        View { key: key.into(), kind: Kind::Widget { style, hash: h.finish(), build, children }, morph: false }
+        View { key: key.into(), kind: Kind::Widget { style, hash: h.finish(), build, children }, morph: None }
     }
 
-    /// Glides this node (with its subtree) from where it was painted last frame to its new layout position
-    /// with a spring, instead of jumping: reordering a list, inserting a row above it, or moving the key to
-    /// another parent (shared-element transition). Drive it with [`Ui::tick`] while [`Ui::animating`].
+    /// Smoothly morphs this node (and its subtree) across layout and visual changes using damped
+    /// springs: position, size, primary surface chamfer, primary surface colour (interpolated in
+    /// perceptual `Oklab`), and group opacity (`PushLayer` isolation without internal alpha bleeding).
     ///
-    /// Limits: only the position animates (not the size); hit-testing uses the new layout position at once;
-    /// keys must be unique across the whole tree (a duplicate key is painted without morphing); mark only the
-    /// outermost node, since a morphing node inside another one adds both offsets; the clip of an ancestor
-    /// still applies. Reduced motion (`Theme::fast_ms <= 0`) moves immediately.
+    /// Drive it with [`Ui::tick`] while [`Ui::animating`]. Hit-testing uses the new layout geometry
+    /// immediately; keys must be unique across the tree; reduced motion (`Theme::fast_ms <= 0`)
+    /// snaps immediately.
     pub fn morph(mut self) -> Self {
-        self.morph = true;
+        if self.morph.is_none() {
+            self.morph = Some(MorphSpec::default());
+        }
+        self
+    }
+
+    /// Enables layout morphing and sets the target group opacity (`0.0..=1.0`) for this node's
+    /// subtree, composited in an isolated offscreen layer when translucent.
+    pub fn morph_opacity(mut self, opacity: f32) -> Self {
+        let clamped = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
+        let spec = self.morph.get_or_insert_with(MorphSpec::default);
+        spec.target_opacity = clamped;
+        self
+    }
+
+    /// Enables layout morphing and sets the initial mount opacity (`0.0..=1.0`) when this key first
+    /// enters the tree, springing smoothly toward [`morph_opacity`](Self::morph_opacity) (`1.0` by default).
+    pub fn morph_from_opacity(mut self, enter_opacity: f32) -> Self {
+        let clamped = if enter_opacity.is_finite() { enter_opacity.clamp(0.0, 1.0) } else { 1.0 };
+        let spec = self.morph.get_or_insert_with(MorphSpec::default);
+        spec.enter_opacity = Some(clamped);
         self
     }
 }
@@ -169,7 +188,7 @@ impl<Msg: 'static> Ui<Msg> {
                     id
                 }
             };
-            self.set_morph(id, morph);
+            self.set_morph_spec(id, morph);
             order.push(id);
         }
 

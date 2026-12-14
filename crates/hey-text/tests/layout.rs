@@ -242,3 +242,62 @@ fn caret_moves_inside_a_ligature() {
     assert_eq!(l.byte_at_x(text, 0, lig.x + 0.1), Some(lig.byte));
     assert_eq!(l.byte_at_x(text, 0, lig.x + lig.advance - 0.1), Some(lig.end));
 }
+
+#[test]
+fn shaping_spans_whitespace_across_words_and_fallback_scripts() {
+    let (mut f, onest, _) = fonts();
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts");
+    let arabic = f.add_file(format!("{root}/notosansarabic/NotoSansArabic[wdth,wght].ttf")).unwrap();
+    let hebrew = f.add_file(format!("{root}/notosanshebrew/NotoSansHebrew[wdth,wght].ttf")).unwrap();
+
+    // Whole-sentence width from `layout` equals single-buffer HarfBuzz shaping across spaces.
+    let sentence = "Привет, Hey! To Va.";
+    let mut st = TextStyle::new(vec![onest], 36.0);
+    st.wrap = false;
+    let laid = layout(&f, sentence, &st);
+    let chars: Vec<(usize, char)> = sentence.char_indices().collect();
+    let whole_w: f32 = f.shape(onest, &chars, false, 36.0).unwrap().iter().map(|g| g.advance).sum();
+    assert!((laid.width - whole_w).abs() < 0.02, "layout width {} vs whole-run shaped {}", laid.width, whole_w);
+
+    // Fallback Arabic and Hebrew sentences bridge spaces in their own script font (`1` GlyphRun).
+    let chain = vec![onest, arabic, hebrew];
+    let mut rtl_st = TextStyle::new(chain, 24.0);
+    rtl_st.wrap = false;
+    let ar = layout(&f, "مرحبا بالعالم", &rtl_st);
+    let ar_runs = ar.to_runs(hey_core::Point::new(0.0, 0.0), hey_core::Color::hex(0xFFFFFF));
+    assert_eq!(ar_runs.len(), 1, "Arabic words + space stay in one continuous Arabic run");
+    assert_eq!(ar_runs[0].font, arabic);
+
+    let he = layout(&f, "שלום עולם", &rtl_st);
+    let he_runs = he.to_runs(hey_core::Point::new(0.0, 0.0), hey_core::Color::hex(0xFFFFFF));
+    assert_eq!(he_runs.len(), 1, "Hebrew words + space stay in one continuous Hebrew run");
+    assert_eq!(he_runs[0].font, hebrew);
+}
+
+#[test]
+fn mark_attachment_applies_vertical_y_offset_in_arabic_and_hebrew() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts");
+    let mut f = Fonts::new();
+    let onest = f.add_bytes(hey_text::DEFAULT_FONT).unwrap();
+    let arabic = f.add_file(format!("{root}/notosansarabic/NotoSansArabic[wdth,wght].ttf")).unwrap();
+    let hebrew = f.add_file(format!("{root}/notosanshebrew/NotoSansHebrew[wdth,wght].ttf")).unwrap();
+
+    // Arabic stacked harakat: ba + shadda + fatha (\u{0628}\u{0651}\u{064E}) uses GPOS mark-to-mark (`mkmk`) y_offset.
+    let mut st = TextStyle::new(vec![onest, arabic, hebrew], 48.0);
+    st.wrap = false;
+    let ar = layout(&f, "\u{0628}\u{0651}\u{064E}", &st);
+    let ar_line = &ar.lines[0];
+    let max_ar_y = ar_line.glyphs.iter().map(|g| g.y_offset.abs()).fold(0.0f32, f32::max);
+    assert!(max_ar_y > 0.5, "expected non-zero GPOS y_offset on stacked Arabic harakat, got {:?}", ar_line.glyphs);
+
+    // Verify `to_runs` subtracts `y_offset` from `baseline` in screen space (+Y down).
+    let runs = ar.to_runs(hey_core::Point::new(10.0, 20.0), hey_core::Color::hex(0xFFFFFF));
+    let baseline_y = 20.0 + ar_line.baseline;
+    assert!(runs[0].glyphs.iter().any(|g| (g.y - baseline_y).abs() > 0.5), "GlyphRun screen Y must include vertical mark y_offset");
+
+    // Hebrew niqqud + cantillation marks (\u{05D1}\u{05BC}\u{05B8}\u{0596} or stacked upper marks \u{05D0}\u{05B9}\u{05AE}).
+    let he = layout(&f, "שָׁלוֹם \u{05D0}\u{05B9}\u{059C}", &st);
+    let he_line = &he.lines[0];
+    assert!(he_line.rtl);
+    assert!(he_line.glyphs.iter().all(|g| g.font == hebrew));
+}

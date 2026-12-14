@@ -88,3 +88,39 @@ fn sdf_is_inside_on_the_stem_and_outside_at_the_corner() {
     let black = f.add_instance(id, &[FontVariation::new(WGHT, 900.0)]).unwrap();
     assert!(inside(&f.sdf(black, g)) > inside(&s));
 }
+
+#[test]
+fn varied_resolves_cached_dynamic_instances_via_shared_ref() {
+    let (f, id) = fonts();
+    assert_eq!(f.varied(id, &[]), id);
+    assert_eq!(f.varied(id, &[FontVariation::new(WGHT, 400.0)]), id, "default axis returns base id");
+
+    let w550 = f.varied(id, &[FontVariation::new(WGHT, 550.0)]);
+    let w550_again = f.varied(id, &[FontVariation::new(WGHT, 550.1)]);
+    assert_ne!(w550, id);
+    assert_eq!(w550, w550_again, "0.5-unit quantization hits cached FontId");
+
+    let w750 = f.varied(id, &[FontVariation::new(WGHT, 750.0)]);
+    let g = f.glyph_index(id, 'H').unwrap();
+    let ink400 = ink(&f.bitmap(id, g, 32.0));
+    let ink550 = ink(&f.bitmap(w550, g, 32.0));
+    let ink750 = ink(&f.bitmap(w750, g, 32.0));
+    assert!(ink400 < ink550 && ink550 < ink750, "{ink400} < {ink550} < {ink750}");
+}
+
+#[test]
+fn msdf_splits_channels_at_sharp_glyph_corners() {
+    let (f, id) = fonts();
+    let g = f.glyph_index(id, 'A').unwrap();
+    let m = f.msdf(id, g);
+    assert_eq!(m.em_px, SDF_EM_PX);
+    assert_eq!(m.data.len(), (m.w * m.h * 4) as usize);
+    assert!(std::sync::Arc::ptr_eq(&m, &f.msdf(id, g)), "MSDF is cached");
+
+    // Sharp corners produce distinct RGB channels on corner texels (unlike single-channel SDF where R==G==B).
+    let split_texels = m.data.as_chunks::<4>().0.iter().filter(|px| px[0] != px[1] || px[1] != px[2]).count();
+    assert!(split_texels > 16, "expected multi-channel corner splits on 'A', got {split_texels}");
+
+    let bmp = m.rasterize_at(64.0);
+    assert!(ink(&bmp) > 10_000);
+}

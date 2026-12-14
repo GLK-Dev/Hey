@@ -11,6 +11,7 @@ const MIN_THUMB: f32 = 24.0;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Bar {
     pub vertical: bool,
+    pub rtl: bool,
     pub track: Rect,
     pub thumb: Rect,
     /// Visible length along the scroll axis.
@@ -44,12 +45,15 @@ impl Bar {
     }
 
     /// Scroll offset that puts the thumb start at `pos - grab` (`max` is the maximum offset).
+    /// In RTL horizontal scrollbars, `scroll == 0` sits at the right end of the track and grows leftward.
     pub fn offset_for(&self, pos: f32, grab: f32, max: f32) -> f32 {
         let free = self.len(&self.track) - self.len(&self.thumb);
         if free <= 0.0 {
             return 0.0;
         }
-        ((pos - grab - self.start(&self.track)) / free * max).clamp(0.0, max)
+        let t = ((pos - grab - self.start(&self.track)) / free).clamp(0.0, 1.0);
+        let frac = if !self.vertical && self.rtl { 1.0 - t } else { t };
+        (frac * max).clamp(0.0, max)
     }
 
     /// Offset of the pointer inside the thumb along the axis.
@@ -60,7 +64,7 @@ impl Bar {
 
 /// Scrollbar of a container. `view` is the visible content rectangle (the rect without padding),
 /// `scroll` and `max` are the current and maximum offsets. `None` when nothing overflows.
-/// With `rtl` the vertical bar sits at the left edge.
+/// With `rtl` the vertical bar sits at the left edge and the horizontal thumb starts at the right edge.
 pub(crate) fn bar(rect: Rect, view: Rect, scroll: Point, max: Point, vertical: bool, rtl: bool, scale: f32) -> Option<Bar> {
     let (max, scroll, view_len) = if vertical { (max.y, scroll.y, view.h) } else { (max.x, scroll.x, view.w) };
     if max <= 0.0 {
@@ -80,7 +84,8 @@ pub(crate) fn bar(rect: Rect, view: Rect, scroll: Point, max: Point, vertical: b
     }
     let content = view_len + max;
     let thumb_len = (track_len * view_len / content).max(MIN_THUMB * scale).min(track_len);
-    let pos = (track_len - thumb_len) * (scroll / max).clamp(0.0, 1.0);
+    let frac = (scroll / max).clamp(0.0, 1.0);
+    let pos = (track_len - thumb_len) * if !vertical && rtl { 1.0 - frac } else { frac };
     let thumb = if vertical { Rect::new(track.x, track.y + pos, t, thumb_len) } else { Rect::new(track.x + pos, track.y, thumb_len, t) };
-    Some(Bar { vertical, track, thumb, view: view_len })
+    Some(Bar { vertical, rtl, track, thumb, view: view_len })
 }

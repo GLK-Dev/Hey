@@ -91,11 +91,9 @@ impl<Msg: 'static> Widget<Msg> for Checkbox<Msg> {
         frame(env, r, self.checked, state, out);
         if self.checked {
             let c = env.theme.palette.document;
-            let (a, b, d) = (
-                Point::new(r.x + s * 0.25, r.y + s * 0.52),
-                Point::new(r.x + s * 0.43, r.y + s * 0.70),
-                Point::new(r.x + s * 0.75, r.y + s * 0.30),
-            );
+            let mx = |t: f32| if env.rtl() { r.x + s * (1.0 - t) } else { r.x + s * t };
+            let (a, b, d) =
+                (Point::new(mx(0.25), r.y + s * 0.52), Point::new(mx(0.43), r.y + s * 0.70), Point::new(mx(0.75), r.y + s * 0.30));
             out.push(DrawCmd::Line { a, b, width: 2.0, color: c });
             out.push(DrawCmd::Line { a: b, b: d, width: 2.0, color: c });
         }

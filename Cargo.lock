@@ -1376,6 +1376,7 @@ name = "gallery"
 version = "0.3.0"
 dependencies = [
  "hey-core",
+ "hey-draw",
  "hey-layout",
  "hey-materials",
  "hey-shell",

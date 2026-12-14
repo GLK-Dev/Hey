@@ -7,10 +7,17 @@
 //! chooses (the same number it passes to `Command::open_window`). Dragging is left to the app;
 //! it calls `Dock::move_panel` / `Dock::float` from its `update`.
 
+use crate::a11y::{A11y, Role};
+use crate::select_fx::{mark, FxState, SelectFx};
+use crate::ui::{Env, Ui, Widget};
 use crate::view::View;
-use crate::widgets::Tabs;
-use hey_core::Callback;
+use crate::widgets::{text_style, Tabs};
+use hey_core::{Callback, Color, Modifiers, MsgSink, NodeId, Point, Rect, Size};
+use hey_draw::{BlendMode, Border, DisplayList, DrawCmd, Shadow};
 use hey_layout::{Axis, Style};
+use hey_style::WidgetState;
+use hey_text::layout;
+use std::cell::Cell;
 use std::mem;
 
 /// Application-chosen panel identifier.
@@ -328,8 +335,371 @@ impl Dock {
         self.main.as_mut().is_some_and(|n| n.set_ratio_at(path, ratio))
     }
 
+    /// Applies a [`DockEvent`] emitted by [`dock_view_interactive`]; returns `true` when the dock changed.
+    pub fn apply(&mut self, event: DockEvent) -> bool {
+        match event {
+            DockEvent::Select(panel) => self.select(panel),
+            DockEvent::Move { panel, target, zone } => self.move_panel(panel, target, zone),
+        }
+    }
+
     fn has(&self, p: PanelId) -> bool {
         self.main.as_ref().is_some_and(|n| n.contains(p)) || self.floating.iter().any(|(_, n)| n.contains(p))
+    }
+}
+
+/// Interaction emitted by [`dock_view_interactive`] on tab click, keyboard navigation, or pointer tab drag-and-drop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockEvent {
+    /// Make `PanelId` the active tab in its group (see [`Dock::select`]).
+    Select(PanelId),
+    /// Move `panel` relative to `target`'s group into `zone` (see [`Dock::move_panel`]).
+    Move {
+        /// The dragged panel tab.
+        panel: PanelId,
+        /// Target panel identifying the destination group.
+        target: PanelId,
+        /// Destination zone (`Center` to join tabs, or `Left`/`Right`/`Top`/`Bottom` to split).
+        zone: DropZone,
+    },
+}
+
+const DRAG_THRESHOLD_PX: f32 = 5.0;
+const SPLIT_EDGE_RATIO: f32 = 0.24;
+
+#[derive(Clone, Debug)]
+pub(crate) struct GroupRegion {
+    panels: Vec<PanelId>,
+    rect: Rect,
+    rtl: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ActiveTabDrag {
+    panel: PanelId,
+    label: String,
+    origin: Point,
+    pos: Point,
+    active: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct DockDragBoard {
+    pub(crate) groups: Vec<GroupRegion>,
+    pub(crate) drag: Option<ActiveTabDrag>,
+    pub(crate) suppress_click: Option<PanelId>,
+}
+
+impl DockDragBoard {
+    fn hit_drop(&self, dragged: PanelId, pos: Point) -> Option<(PanelId, DropZone, Rect)> {
+        let g = self.groups.iter().rev().find(|g| g.rect.contains(pos))?;
+        let target = g.panels.iter().copied().find(|&p| p != dragged)?;
+        let r = g.rect;
+        let nx = ((pos.x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+        let ny = ((pos.y - r.y) / r.h.max(1.0)).clamp(0.0, 1.0);
+        let d_left = nx;
+        let d_right = 1.0 - nx;
+        let d_top = ny;
+        let d_bottom = 1.0 - ny;
+        let min_d = d_left.min(d_right).min(d_top).min(d_bottom);
+
+        let (logical_zone, preview) = if min_d < SPLIT_EDGE_RATIO {
+            if min_d == d_left {
+                let z = if g.rtl { DropZone::Right } else { DropZone::Left };
+                (z, Rect::new(r.x, r.y, r.w * 0.5, r.h))
+            } else if min_d == d_right {
+                let z = if g.rtl { DropZone::Left } else { DropZone::Right };
+                (z, Rect::new(r.x + r.w * 0.5, r.y, r.w * 0.5, r.h))
+            } else if min_d == d_top {
+                (DropZone::Top, Rect::new(r.x, r.y, r.w, r.h * 0.5))
+            } else {
+                (DropZone::Bottom, Rect::new(r.x, r.y + r.h * 0.5, r.w, r.h * 0.5))
+            }
+        } else {
+            // Dropping in Center onto the dragged tab's own group only makes sense if reordering to end;
+            // still valid when the group has >= 2 panels (`target != dragged`).
+            (DropZone::Center, r)
+        };
+        Some((target, logical_zone, preview))
+    }
+}
+
+struct DockReset;
+impl<Msg> Widget<Msg> for DockReset {
+    fn paint(&self, env: &Env, _rect: Rect, _state: WidgetState, _out: &mut DisplayList) {
+        env.dock_drag.borrow_mut().groups.clear();
+    }
+}
+
+struct DockGroupBox {
+    panels: Vec<PanelId>,
+}
+impl<Msg> Widget<Msg> for DockGroupBox {
+    fn paint(&self, env: &Env, rect: Rect, _state: WidgetState, _out: &mut DisplayList) {
+        env.dock_drag.borrow_mut().groups.push(GroupRegion { panels: self.panels.clone(), rect, rtl: env.rtl() });
+    }
+}
+
+struct DockDragOverlay;
+impl<Msg> Widget<Msg> for DockDragOverlay {
+    fn paint(&self, env: &Env, _rect: Rect, _state: WidgetState, out: &mut DisplayList) {
+        let board = env.dock_drag.borrow();
+        let Some(drag) = board.drag.as_ref().filter(|d| d.active) else { return };
+        let t = &env.theme;
+        let p = &t.palette;
+
+        if let Some((_, _, preview)) = board.hit_drop(drag.panel, drag.pos) {
+            out.push(DrawCmd::Rect {
+                rect: preview.deflate(hey_core::Insets::all(2.0)),
+                fill: p.accent.with_alpha(46),
+                border: Some(Border { width: 2.0, color: p.accent }),
+                chamfer: t.chamfer_medium(),
+                shadow: None,
+            });
+        }
+
+        // Floating ghost tab pill following the cursor.
+        let l = layout(&env.fonts, &drag.label, &text_style(env, None, false));
+        let pad_x = t.space(14.0);
+        let pad_y = t.space(6.0);
+        let (gw, gh) = (l.width.ceil() + 2.0 * pad_x, l.height.ceil() + 2.0 * pad_y);
+        let ghost = Rect::new(drag.pos.x - gw * 0.35, drag.pos.y - gh * 0.5, gw, gh);
+        out.push(DrawCmd::PushLayer { opacity: 0.92, blend: BlendMode::Normal });
+        out.push(DrawCmd::Rect {
+            rect: ghost,
+            fill: p.panel,
+            border: Some(Border { width: 1.5, color: p.accent }),
+            chamfer: t.chamfer_small(),
+            shadow: Some(Shadow { offset: Point::new(0.0, 4.0), blur: 10.0, color: Color::rgba(0, 0, 0, 120) }),
+        });
+        let origin = Point::new(ghost.x + (ghost.w - l.width) / 2.0, ghost.y + (ghost.h - l.height) / 2.0);
+        for run in l.to_runs(origin, p.text) {
+            out.push(DrawCmd::Text(run));
+        }
+        out.push(DrawCmd::PopLayer);
+    }
+}
+
+struct DraggableDockTabs<Msg> {
+    panels: Vec<PanelId>,
+    labels: Vec<String>,
+    active: usize,
+    on_event: Callback<Msg, DockEvent>,
+    fx: SelectFx,
+    rtl: Cell<bool>,
+}
+
+fn dock_tab_widths(env: &Env, labels: &[String]) -> Vec<f32> {
+    labels.iter().map(|s| layout(&env.fonts, s, &text_style(env, None, false)).width.ceil() + 2.0 * env.theme.space(14.0)).collect()
+}
+
+impl<Msg: 'static> DraggableDockTabs<Msg> {
+    fn add(
+        ui: &mut Ui<Msg>,
+        parent: NodeId,
+        panels: Vec<PanelId>,
+        labels: Vec<String>,
+        active: usize,
+        on_event: Callback<Msg, DockEvent>,
+    ) -> NodeId {
+        let env = ui.env.clone();
+        let l2 = labels.clone();
+        let measure = move |_w: Option<f32>| {
+            let h = layout(&env.fonts, "Ag", &text_style(&env, None, false)).height.ceil() + 2.0 * env.theme.space(7.0);
+            Size::new(dock_tab_widths(&env, &l2).iter().sum(), h)
+        };
+        let active = active.min(labels.len().saturating_sub(1));
+        let w = Self { panels, labels, active, on_event, fx: SelectFx::default(), rtl: Cell::new(false) };
+        ui.add_widget(parent, Style::leaf(), w, measure)
+    }
+
+    fn tab_rects(&self, env: &Env, rect: Rect) -> Vec<Rect> {
+        let mut x = rect.x;
+        dock_tab_widths(env, &self.labels)
+            .into_iter()
+            .map(|w| {
+                let r = env.flip(Rect::new(x, rect.y, w, rect.h), rect);
+                x += w;
+                r
+            })
+            .collect()
+    }
+
+    fn current(&self) -> Option<usize> {
+        (self.active < self.labels.len()).then_some(self.active)
+    }
+
+    fn select_idx(&mut self, i: usize, sink: &MsgSink<Msg>) {
+        if i != self.active && i < self.panels.len() {
+            self.active = i;
+            self.on_event.emit(sink, DockEvent::Select(self.panels[i]));
+        }
+    }
+}
+
+impl<Msg: 'static> Widget<Msg> for DraggableDockTabs<Msg> {
+    fn save_state(&self) -> Option<Box<dyn std::any::Any>> {
+        Some(Box::new(self.fx.save(Some)))
+    }
+
+    fn load_state(&mut self, state: Box<dyn std::any::Any>) {
+        if let Ok(s) = state.downcast::<FxState<usize>>() {
+            let n = self.labels.len();
+            self.fx.load(*s, |i| (i < n).then_some(i));
+        }
+    }
+
+    fn a11y(&self) -> Option<A11y> {
+        Some(A11y::new(Role::TabList, "").value(self.labels.get(self.active).cloned().unwrap_or_default()))
+    }
+
+    fn cursor(&self) -> hey_core::CursorIcon {
+        hey_core::CursorIcon::Pointer
+    }
+
+    fn transitioning(&self, env: &Env) -> bool {
+        self.fx.transitioning(env, self.current())
+    }
+
+    fn paint(&self, env: &Env, rect: Rect, state: WidgetState, out: &mut DisplayList) {
+        let p = &env.theme.palette;
+        self.rtl.set(env.rtl());
+        let tabs = self.tab_rects(env, rect);
+        let current = self.current();
+        let mv = self.fx.observe(env, current);
+        let m = current.map(|a| mark(env, mv.map_or(tabs[a], |(f, _)| tabs[f]), tabs[a], mv.map(|(_, t)| t)));
+        let dragged_panel = env.dock_drag.borrow().drag.as_ref().filter(|d| d.active).map(|d| d.panel);
+
+        for (i, tab) in tabs.iter().enumerate() {
+            let lit = mv.is_none() && current == Some(i);
+            let is_dragged = self.panels.get(i).copied() == dragged_panel;
+            let fill = if is_dragged {
+                p.tab_inactive.with_alpha(140)
+            } else if lit {
+                p.panel
+            } else {
+                p.tab_inactive
+            };
+            out.push(DrawCmd::fill(*tab, fill));
+        }
+        if let (Some(m), Some(a), Some(_)) = (&m, current, mv) {
+            if let Some(r) = m.rect {
+                out.push(DrawCmd::fill(r, p.panel));
+            }
+            if m.flash {
+                out.push(DrawCmd::fill(tabs[a], p.focus.with_alpha(p.focus.a / 3)));
+            }
+        }
+        let (top, bottom) = (rect.y + 0.5, rect.bottom() - 0.5);
+        for (i, (label, tab)) in self.labels.iter().zip(&tabs).enumerate() {
+            let l = layout(&env.fonts, label, &text_style(env, None, false));
+            let is_dragged = self.panels.get(i).copied() == dragged_panel;
+            let color = if is_dragged {
+                p.text_disabled
+            } else if current == Some(i) {
+                p.text
+            } else {
+                p.text_muted
+            };
+            let origin = Point::new(tab.x + (tab.w - l.width) / 2.0, rect.y + (rect.h - l.height) / 2.0);
+            for run in l.to_runs(origin, color) {
+                out.push(DrawCmd::Text(run));
+            }
+            let (l_, r_) = (tab.x + 0.5, tab.right() - 0.5);
+            for (a, b) in [
+                (Point::new(l_, bottom), Point::new(l_, top)),
+                (Point::new(l_, top), Point::new(r_, top)),
+                (Point::new(r_, top), Point::new(r_, bottom)),
+            ] {
+                out.push(DrawCmd::Line { a, b, width: 1.0, color: p.line });
+            }
+        }
+        if let (Some(a), true) = (current, state.focused()) {
+            let t = tabs[a];
+            out.push(DrawCmd::Rect {
+                rect: Rect::new(t.x + 3.0, rect.y + 3.0, t.w - 6.0, rect.h - 6.0),
+                fill: Color::TRANSPARENT,
+                border: Some(Border { width: env.theme.focus_width, color: p.focus }),
+                chamfer: 0.0,
+                shadow: None,
+            });
+        }
+        let lo = tabs.iter().fold(rect.x, |a, t| a.min(t.x));
+        let hi = tabs.iter().fold(rect.right(), |a, t| a.max(t.right()));
+        let (g0, g1) = m.and_then(|m| m.rect).map_or((lo, lo), |r| (r.x + 1.0, r.right() - 1.0));
+        let y = rect.bottom() - 0.5;
+        for (a, b) in [(lo, g0), (g1, hi)] {
+            if b > a {
+                out.push(DrawCmd::Line { a: Point::new(a, y), b: Point::new(b, y), width: 1.0, color: p.line });
+            }
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn press(&mut self, env: &Env, rect: Rect, pos: Point, _clicks: u32, _sink: &MsgSink<Msg>) {
+        if let Some((i, _)) = self.tab_rects(env, rect).iter().enumerate().find(|(_, r)| r.contains(pos)) {
+            if let (Some(&panel), Some(label)) = (self.panels.get(i), self.labels.get(i)) {
+                let mut board = env.dock_drag.borrow_mut();
+                board.suppress_click = None;
+                board.drag = Some(ActiveTabDrag { panel, label: label.clone(), origin: pos, pos, active: false });
+            }
+        }
+    }
+
+    fn drag(&mut self, env: &Env, _rect: Rect, pos: Point, _sink: &MsgSink<Msg>) {
+        let mut board = env.dock_drag.borrow_mut();
+        if let Some(d) = &mut board.drag {
+            d.pos = pos;
+            if !d.active && (pos.x - d.origin.x).hypot(pos.y - d.origin.y) >= DRAG_THRESHOLD_PX {
+                d.active = true;
+            }
+        }
+    }
+
+    fn release(&mut self, env: &Env, _rect: Rect, pos: Point, sink: &MsgSink<Msg>) {
+        let outcome = {
+            let mut board = env.dock_drag.borrow_mut();
+            let drag = board.drag.take();
+            match drag {
+                Some(d) if d.active => {
+                    board.suppress_click = Some(d.panel);
+                    board.hit_drop(d.panel, pos).map(|(target, zone, _)| (d.panel, target, zone))
+                }
+                _ => None,
+            }
+        };
+        if let Some((panel, target, zone)) = outcome {
+            self.on_event.emit(sink, DockEvent::Move { panel, target, zone });
+        }
+    }
+
+    fn click(&mut self, env: &Env, rect: Rect, pos: Point, sink: &MsgSink<Msg>) {
+        if env.dock_drag.borrow_mut().suppress_click.take().is_some() {
+            return;
+        }
+        if let Some((i, _)) = self.tab_rects(env, rect).iter().enumerate().find(|(_, r)| r.contains(pos)) {
+            self.select_idx(i, sink);
+        }
+    }
+
+    fn key(&mut self, code: &str, _mods: Modifiers, sink: &MsgSink<Msg>) -> bool {
+        let n = self.labels.len();
+        if n == 0 {
+            return false;
+        }
+        let (prev, next) = if self.rtl.get() { ("ArrowRight", "ArrowLeft") } else { ("ArrowLeft", "ArrowRight") };
+        let i = match code {
+            c if c == prev => self.active.saturating_sub(1),
+            c if c == next => (self.active + 1).min(n - 1),
+            "Home" => 0,
+            "End" => n - 1,
+            _ => return false,
+        };
+        self.select_idx(i, sink);
+        true
     }
 }
 
@@ -342,6 +712,24 @@ pub fn dock_view<Msg: 'static>(
     on_select: &Callback<Msg, PanelId>,
 ) -> View<Msg> {
     node_view(root, "dock", 1.0, title, content, on_select)
+}
+
+/// Renders an interactive docking root with live pointer drag-and-drop of tabs across groups and
+/// split zones (`Center`, `Left`, `Right`, `Top`, `Bottom`), drop-zone preview highlights, and a
+/// floating ghost tab pill. Handle [`DockEvent`] via [`Dock::apply`] in your `update` function.
+pub fn dock_view_interactive<Msg: 'static>(
+    root: &DockNode,
+    title: &dyn Fn(PanelId) -> String,
+    content: &dyn Fn(PanelId) -> Vec<View<Msg>>,
+    on_event: &Callback<Msg, DockEvent>,
+) -> View<Msg> {
+    let body = node_view_interactive(root, "dock_tree", 1.0, title, content, on_event);
+    let overlay = View::leaf("dock_drag_overlay", (), |ui, parent| {
+        let mut st = Style::leaf().size(0.0, 0.0);
+        st.hit = false;
+        ui.add_widget(parent, st, DockDragOverlay, |_| Size::new(0.0, 0.0))
+    });
+    View::widget("dock", Style::column().grow(1.0), (), |_| DockReset, vec![body, overlay])
 }
 
 fn node_view<Msg: 'static>(
@@ -383,6 +771,42 @@ fn node_view<Msg: 'static>(
     }
 }
 
+fn node_view_interactive<Msg: 'static>(
+    node: &DockNode,
+    key: &str,
+    grow: f32,
+    title: &dyn Fn(PanelId) -> String,
+    content: &dyn Fn(PanelId) -> Vec<View<Msg>>,
+    on_event: &Callback<Msg, DockEvent>,
+) -> View<Msg> {
+    match node {
+        DockNode::Split { axis, ratio, first, second } => {
+            let style = if *axis == Axis::Row { Style::row() } else { Style::column() }.grow(grow);
+            let a = node_view_interactive(first, "a", *ratio, title, content, on_event);
+            let b = node_view_interactive(second, "b", 1.0 - *ratio, title, content, on_event);
+            View::container(key, style, vec![a, b])
+        }
+        DockNode::Group { panels, active } => {
+            let active = (*active).min(panels.len().saturating_sub(1));
+            let labels: Vec<String> = panels.iter().map(|p| title(*p)).collect();
+            let ids = panels.clone();
+            let group_ids = panels.clone();
+            let cb = on_event.clone();
+            let mut kids = Vec::new();
+            kids.push(View::leaf("tabs", (ids.clone(), labels.clone(), active), move |ui, parent| {
+                DraggableDockTabs::add(ui, parent, ids, labels, active, cb)
+            }));
+            if let Some(&p) = panels.get(active) {
+                kids.push(View::container(
+                    "body",
+                    Style::column().grow(1.0),
+                    vec![View::container(u64::from(p), Style::column().grow(1.0), content(p))],
+                ));
+            }
+            View::widget(key, Style::column().grow(grow), group_ids.clone(), move |_| DockGroupBox { panels: group_ids }, kids)
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

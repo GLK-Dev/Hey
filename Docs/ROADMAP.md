@@ -164,15 +164,15 @@ Acceptance: an NVDA session completes the main flows of `examples/explorer`.
 
 Goal: close the open items of Phase 12, compositing layers, the differentiators, and foundational safety/stability guards.
 
-- [ ] Enforce `#![forbid(unsafe_code)]` across all 14 non-FFI crates and `#![deny(unsafe_code)]` + `#![deny(clippy::undocumented_unsafe_blocks)]` in `hey-shell` (`os.rs`).
-- [ ] Release-mode geometry and render sanitization: guard `hey-layout`, `hey-draw` and `hey-render-cpu` against `NaN`, `±Infinity`, `0×0` or extreme dimensions, unbalanced clips, and replace remaining `Framebuffer::encode_png` `.expect()` calls with `Result`.
-- [ ] Non-blocking Linux OS appearance/scale queries (`gdbus`, `gsettings` in `hey-shell/src/os.rs`) on a background worker with a strict `<= 100 ms` timeout and cached fallback so a hung D-Bus portal never stalls the UI thread.
-- [ ] Compositing layers (`DrawCmd::PushLayer { opacity, blend }` / `PopLayer`) and 2D affine transforms (`PushTransform`: scale, rotate) in `hey-draw`, with CPU↔GPU golden parity — required so subtree opacity morphing has no internal alpha bleeding.
-- [ ] Layout morph of size, chamfer, colour and opacity (position is done).
-- [ ] Multi-channel MSDF glyphs; variable-font axes bound to springs, hover and scroll speed.
-- [ ] RTL: horizontal scroll offsets, glyph mirroring (checkmarks, arrows), control mirroring and text alignment for subtree direction overrides (Differentiator 5).
-- [ ] Pointer drag of dock tabs (Differentiator 9; generalized into full widget-to-widget Drag-and-Drop in `0.6.0`).
-- [ ] Shaping across whitespace and `y_offset` / mark-attachment support in `hey-text` (completing full Hebrew niqqud/cantillation and Arabic harakat placement).
+- [x] Enforce `#![forbid(unsafe_code)]` across all 14 non-FFI crates and `#![deny(unsafe_code)]` + `#![deny(clippy::undocumented_unsafe_blocks)]` in `hey-shell` (`os.rs`).
+- [x] Release-mode geometry and render sanitization: guard `hey-layout`, `hey-draw` and `hey-render-cpu` against `NaN`, `±Infinity`, `0×0` or extreme dimensions, unbalanced clips, and replace remaining `Framebuffer::encode_png` `.expect()` calls with `Result`.
+- [x] Non-blocking Linux OS appearance/scale queries (`gdbus`, `gsettings` in `hey-shell/src/os.rs`) on a background worker with a strict `<= 100 ms` timeout and cached fallback so a hung D-Bus portal never stalls the UI thread.
+- [x] Compositing layers (`DrawCmd::PushLayer { opacity, blend }` / `PopLayer`) and 2D affine transforms (`PushTransform`: scale, rotate) in `hey-draw`, with CPU↔GPU golden parity — required so subtree opacity morphing has no internal alpha bleeding.
+- [x] Layout morph of size, chamfer, colour and opacity (position is done).
+- [x] Multi-channel MSDF glyphs; variable-font axes bound to springs, hover and scroll speed.
+- [x] RTL: horizontal scroll offsets, glyph mirroring (checkmarks, arrows), control mirroring and text alignment for subtree direction overrides (Differentiator 5).
+- [x] Pointer drag of dock tabs (Differentiator 9; generalized into full widget-to-widget Drag-and-Drop in `0.6.0`).
+- [x] Shaping across whitespace and `y_offset` / mark-attachment support in `hey-text` (completing full Hebrew niqqud/cantillation and Arabic harakat placement).
 
 Note: Touch drag and fling velocity into `Scroller` moved to `0.4.0`. The API freeze candidate (formerly numbered `0.3.5`) moved to `0.8.0` so that the tablet/touch (`0.4.x`), graphics/charts (`0.5.0`), desktop-integration (`0.6.0`) and reliability/DX (`0.7.0`) tracks can settle Public-tier APIs first.
 

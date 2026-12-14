@@ -7,10 +7,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::color::{self, GlyphImage};
-use crate::outline::{self, Flatten, GlyphSdf, Lines};
+use crate::outline::{self, Flatten, GlyphMsdf, GlyphSdf, Lines};
 
 /// Font identifier in the registry (matches `GlyphRun::font`).
 pub type FontId = u32;
+
+/// Reserved bit flagging dynamic variable-font instances created via [`Fonts::varied`].
+const VARIED_BASE: FontId = 0x8000_0000;
+
+/// Maximum cached glyph bitmaps before eviction (bounds memory during continuous axis springs).
+const MAX_BITMAP_CACHE: usize = 16_384;
+
+/// Maximum cached distance fields before eviction.
+const MAX_FIELD_CACHE: usize = 4_096;
 
 /// Glyph raster: coverage 0..255, `w*h` bytes, row by row from top to bottom.
 #[derive(Debug)]
@@ -67,11 +76,16 @@ impl std::error::Error for FontError {}
 /// One shaped glyph in logical order, scaled to pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShapedGlyph {
+    /// Glyph index in the font.
     pub id: u16,
     /// Byte offset (as passed by the caller) of the first character of the cluster.
     pub cluster: usize,
+    /// Horizontal advance in pixels.
     pub advance: f32,
+    /// Horizontal offset from the pen in pixels.
     pub x_offset: f32,
+    /// Vertical offset upwards from the baseline in pixels (`GPOS` mark attachment).
+    pub y_offset: f32,
 }
 
 /// One variation-axis setting of a variable font, such as weight 700 (`*b"wght"`, 700.0).
@@ -103,9 +117,9 @@ pub struct FontAxis {
     pub max: f32,
 }
 
-/// Size in pixels of one em in a distance-field glyph from [`Fonts::sdf`].
+/// Size in pixels of one em in a distance-field glyph from [`Fonts::sdf`] or [`Fonts::msdf`].
 pub const SDF_EM_PX: f32 = 64.0;
-/// Distance in SDF pixels that maps to the full 0..255 range of [`Fonts::sdf`] samples.
+/// Distance in SDF pixels that maps to the full 0..255 range of [`Fonts::sdf`] / [`Fonts::msdf`] samples.
 pub const SDF_SPREAD: f32 = 8.0;
 
 /// A parsed font: rasterizer, raw bytes for outlines and an optional shaper. Instance faces carry
@@ -117,15 +131,16 @@ struct Face {
     shaping: Option<harfrust::ShaperData>,
     variations: Vec<FontVariation>,
     instance: Option<harfrust::ShaperInstance>,
+    base_font: Option<FontId>,
 }
 
 impl Face {
     fn parse(data: &[u8]) -> Result<Self, FontError> {
         let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default()).map_err(FontError::Parse)?;
-        Ok(Self::with_font(font, Arc::from(data), Vec::new()))
+        Ok(Self::with_font(font, Arc::from(data), Vec::new(), None))
     }
 
-    fn with_font(font: fontdue::Font, bytes: Arc<[u8]>, variations: Vec<FontVariation>) -> Self {
+    fn with_font(font: fontdue::Font, bytes: Arc<[u8]>, variations: Vec<FontVariation>, base_font: Option<FontId>) -> Self {
         let r = harfrust::FontRef::new(&bytes).ok();
         let shaping = r.as_ref().map(harfrust::ShaperData::new);
         let instance = match (&r, variations.is_empty()) {
@@ -134,7 +149,7 @@ impl Face {
             }
             _ => None,
         };
-        Face { font, bytes, shaping, variations, instance }
+        Face { font, bytes, shaping, variations, instance, base_font }
     }
 
     /// The font parsed by `ttf-parser` with this face's variations applied.
@@ -154,23 +169,28 @@ impl Face {
         Some(b.finish())
     }
 }
-
 /// A registry entry. Eager fonts are parsed when added, lazy ones on first use. A lazy file that
 /// fails to load behaves as a font without glyphs, so a chain moves on to the next font.
 struct Slot {
-    face: OnceLock<Option<Face>>,
+    face: OnceLock<Option<Arc<Face>>>,
     path: Option<PathBuf>,
 }
 
 /// A cached colour raster; `None` records a glyph without colour data.
 type ColorEntry = Option<Arc<GlyphImage>>;
 
+/// Quantized variation key `(base_font, sorted [(tag, value_half_steps)])`.
+type VariedKey = (FontId, Vec<([u8; 4], i32)>);
+
 /// Font collection: loading, fallback, shaping and cached glyph rasters.
 #[derive(Default)]
 pub struct Fonts {
     slots: Vec<Slot>,
+    varied_slots: Mutex<Vec<Arc<Face>>>,
+    varied_index: Mutex<HashMap<VariedKey, FontId>>,
     cache: Mutex<HashMap<(FontId, u16, u32), Arc<GlyphBitmap>>>,
     sdf_cache: Mutex<HashMap<(FontId, u16), Arc<GlyphSdf>>>,
+    msdf_cache: Mutex<HashMap<(FontId, u16), Arc<GlyphMsdf>>>,
     color_cache: Mutex<HashMap<(FontId, u16, u32), ColorEntry>>,
 }
 
@@ -182,7 +202,7 @@ impl Fonts {
 
     /// Adds a font from memory and returns its id.
     pub fn add_bytes(&mut self, data: &[u8]) -> Result<FontId, FontError> {
-        let face = Face::parse(data)?;
+        let face = Arc::new(Face::parse(data)?);
         self.slots.push(Slot { face: OnceLock::from(Some(face)), path: None });
         Ok((self.slots.len() - 1) as FontId)
     }
@@ -200,14 +220,71 @@ impl Fonts {
     /// Use [`axes`](Self::axes) to list what the font supports.
     pub fn add_instance(&mut self, base: FontId, variations: &[FontVariation]) -> Result<FontId, FontError> {
         let face = self.face(base).ok_or(FontError::Parse("no such font"))?;
-        let face = Face::with_font(face.font.clone(), face.bytes.clone(), variations.to_vec());
-        self.slots.push(Slot { face: OnceLock::from(Some(face)), path: None });
+        let root = face.base_font.unwrap_or(base);
+        let next = Arc::new(Face::with_font(face.font.clone(), face.bytes.clone(), variations.to_vec(), Some(root)));
+        self.slots.push(Slot { face: OnceLock::from(Some(next)), path: None });
         Ok((self.slots.len() - 1) as FontId)
+    }
+
+    /// Resolves or creates a cached dynamic variable-font instance of `base` through `&self`.
+    ///
+    /// Axis values are clamped to `base`'s declared `fvar` range and quantized to `0.5` user units
+    /// so spring-driven typography animations (hover weight, scroll-velocity width/slant) can
+    /// query smooth intermediate [`FontId`]s every frame without mutable access to [`Fonts`].
+    /// Returns `base` unchanged when `variations` is empty or `base` has no variation axes.
+    pub fn varied(&self, base: FontId, variations: &[FontVariation]) -> FontId {
+        if variations.is_empty() {
+            return base;
+        }
+        let Some(face) = self.face(base) else { return base };
+        let root = face.base_font.unwrap_or(base);
+        let axes = self.axes(root);
+        if axes.is_empty() {
+            return base;
+        }
+        let mut key_axes: Vec<([u8; 4], i32)> = Vec::with_capacity(variations.len());
+        let mut resolved: Vec<FontVariation> = Vec::with_capacity(variations.len());
+        let mut all_default = face.variations.is_empty();
+        for v in variations {
+            if !v.value.is_finite() {
+                continue;
+            }
+            let Some(ax) = axes.iter().find(|a| a.tag == v.tag) else { continue };
+            let clamped = v.value.clamp(ax.min, ax.max);
+            let q = (clamped * 2.0).round() as i32;
+            let q_val = q as f32 * 0.5;
+            if (q_val - ax.default).abs() > 0.25 {
+                all_default = false;
+            }
+            if let Some(pos) = key_axes.iter().position(|(t, _)| *t == v.tag) {
+                key_axes[pos].1 = q;
+                resolved[pos].value = q_val;
+            } else {
+                key_axes.push((v.tag, q));
+                resolved.push(FontVariation::new(v.tag, q_val));
+            }
+        }
+        if key_axes.is_empty() || all_default {
+            return root;
+        }
+        key_axes.sort_by_key(|(tag, _)| *tag);
+        let key = (root, key_axes);
+        let mut idx_map = self.varied_index.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&id) = idx_map.get(&key) {
+            return id;
+        }
+        let mut slots = self.varied_slots.lock().unwrap_or_else(|e| e.into_inner());
+        let id = VARIED_BASE.saturating_add(slots.len() as FontId);
+        let inst = Arc::new(Face::with_font(face.font.clone(), face.bytes.clone(), resolved, Some(root)));
+        slots.push(inst);
+        idx_map.insert(key, id);
+        id
     }
 
     /// Variation axes of `font`; empty for a static font.
     pub fn axes(&self, font: FontId) -> Vec<FontAxis> {
-        let Some(f) = self.face(font).and_then(Face::ttf) else { return Vec::new() };
+        let Some(face) = self.face(font) else { return Vec::new() };
+        let Some(f) = face.ttf() else { return Vec::new() };
         f.variation_axes()
             .into_iter()
             .map(|a| FontAxis { tag: a.tag.to_bytes(), min: a.min_value, default: a.def_value, max: a.max_value })
@@ -230,7 +307,7 @@ impl Fonts {
         system_fallback_paths().into_iter().map(|p| self.add_lazy(p)).collect()
     }
 
-    /// Number of fonts.
+    /// Number of registered base fonts.
     pub fn len(&self) -> usize {
         self.slots.len()
     }
@@ -240,20 +317,28 @@ impl Fonts {
         self.slots.is_empty()
     }
 
-    /// Whether the font is parsed: always true for eager fonts, true for lazy ones after a
-    /// lookup reached them and the file loaded.
+    /// Whether the font is parsed: always true for eager and varied fonts, true for lazy ones
+    /// after a lookup reached them and the file loaded.
     pub fn is_loaded(&self, font: FontId) -> bool {
+        if font >= VARIED_BASE {
+            let slots = self.varied_slots.lock().unwrap_or_else(|e| e.into_inner());
+            return ((font - VARIED_BASE) as usize) < slots.len();
+        }
         self.slots.get(font as usize).is_some_and(|s| matches!(s.face.get(), Some(Some(_))))
     }
 
-    fn face(&self, font: FontId) -> Option<&Face> {
+    fn face(&self, font: FontId) -> Option<Arc<Face>> {
+        if font >= VARIED_BASE {
+            let slots = self.varied_slots.lock().unwrap_or_else(|e| e.into_inner());
+            return slots.get((font - VARIED_BASE) as usize).cloned();
+        }
         let slot = self.slots.get(font as usize)?;
         slot.face
             .get_or_init(|| {
                 let path = slot.path.as_ref()?;
-                std::fs::read(path).ok().and_then(|d| Face::parse(&d).ok())
+                std::fs::read(path).ok().and_then(|d| Face::parse(&d).ok().map(Arc::new))
             })
-            .as_ref()
+            .clone()
     }
 
     /// Glyph index for `ch`; `None` if the font does not contain it.
@@ -267,7 +352,8 @@ impl Fonts {
         chain.iter().find_map(|&f| self.glyph_index(f, ch).map(|g| (f, g))).or_else(|| chain.first().map(|&f| (f, 0)))
     }
 
-    /// Shapes `chars` (byte offset, char) with one font: kerning, ligatures, contextual forms.
+    /// Shapes `chars` (byte offset, char) with one font: kerning, ligatures, contextual forms
+    /// and `GPOS` mark positioning (`x_offset`, `y_offset`).
     /// Glyphs come back in logical order. `None` if the font cannot be shaped.
     pub fn shape(&self, font: FontId, chars: &[(usize, char)], rtl: bool, size_px: f32) -> Option<Vec<ShapedGlyph>> {
         let face = self.face(font)?;
@@ -291,6 +377,7 @@ impl Fonts {
                 cluster: i.cluster as usize,
                 advance: p.x_advance as f32 * scale,
                 x_offset: p.x_offset as f32 * scale,
+                y_offset: p.y_offset as f32 * scale,
             })
             .collect();
         // RTL output is visual; a stable sort by cluster restores logical order and keeps glyphs of one cluster as they are.
@@ -321,35 +408,60 @@ impl Fonts {
     /// Glyph raster cached by (font, glyph, size).
     pub fn bitmap(&self, font: FontId, glyph: u16, size_px: f32) -> Arc<GlyphBitmap> {
         let key = (font, glyph, size_px.to_bits());
-        let mut cache = self.cache.lock().unwrap();
-        cache
-            .entry(key)
-            .or_insert_with(|| {
-                let Some(face) = self.face(font) else {
-                    return Arc::new(GlyphBitmap { xmin: 0, ymin: 0, w: 0, h: 0, data: Vec::new() });
-                };
-                if !face.variations.is_empty() {
-                    return Arc::new(outline::rasterize(&face.outline(glyph, size_px, 0.1).unwrap_or_default()));
-                }
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = cache.get(&key) {
+            return hit.clone();
+        }
+        if cache.len() >= MAX_BITMAP_CACHE {
+            cache.clear();
+        }
+        let bmp = match self.face(font) {
+            None => Arc::new(GlyphBitmap { xmin: 0, ymin: 0, w: 0, h: 0, data: Vec::new() }),
+            Some(face) if !face.variations.is_empty() => {
+                Arc::new(outline::rasterize(&face.outline(glyph, size_px, 0.1).unwrap_or_default()))
+            }
+            Some(face) => {
                 let (m, data) = face.font.rasterize_indexed(glyph, size_px);
                 Arc::new(GlyphBitmap { xmin: m.xmin, ymin: m.ymin, w: m.width as u32, h: m.height as u32, data })
-            })
-            .clone()
+            }
+        };
+        cache.insert(key, bmp.clone());
+        bmp
     }
 
-    /// Signed distance field of a glyph, independent of the draw size: one em is
+    /// Single-channel signed distance field of a glyph, independent of the draw size: one em is
     /// [`SDF_EM_PX`] pixels and a sample covers [`SDF_SPREAD`] pixels each side of the edge.
-    /// Scaling it to `size_px` gives crisp edges at large sizes from one cached raster; renderers
-    /// use it for big text and use [`bitmap`](Self::bitmap) for body sizes.
     pub fn sdf(&self, font: FontId, glyph: u16) -> Arc<GlyphSdf> {
-        let mut cache = self.sdf_cache.lock().unwrap();
-        cache
-            .entry((font, glyph))
-            .or_insert_with(|| {
-                let lines = self.face(font).and_then(|f| f.outline(glyph, SDF_EM_PX, 0.05)).unwrap_or_default();
-                Arc::new(outline::sdf(&lines, SDF_EM_PX, SDF_SPREAD))
-            })
-            .clone()
+        let mut cache = self.sdf_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = cache.get(&(font, glyph)) {
+            return hit.clone();
+        }
+        if cache.len() >= MAX_FIELD_CACHE {
+            cache.clear();
+        }
+        let lines = self.face(font).and_then(|f| f.outline(glyph, SDF_EM_PX, 0.05)).unwrap_or_default();
+        let field = Arc::new(outline::sdf(&lines, SDF_EM_PX, SDF_SPREAD));
+        cache.insert((font, glyph), field.clone());
+        field
+    }
+
+    /// Multi-channel (3-channel RGB) signed distance field of a glyph (Chlumský MSDF), independent
+    /// of draw size: one em is [`SDF_EM_PX`] pixels and [`SDF_SPREAD`] texels cover the edge ramp.
+    ///
+    /// Reconstructing coverage via `median(r, g, b)` preserves crisp sharp corners at display
+    /// headlines and under arbitrary `PushTransform` magnification without corner rounding.
+    pub fn msdf(&self, font: FontId, glyph: u16) -> Arc<GlyphMsdf> {
+        let mut cache = self.msdf_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = cache.get(&(font, glyph)) {
+            return hit.clone();
+        }
+        if cache.len() >= MAX_FIELD_CACHE {
+            cache.clear();
+        }
+        let lines = self.face(font).and_then(|f| f.outline(glyph, SDF_EM_PX, 0.05)).unwrap_or_default();
+        let field = Arc::new(outline::msdf(&lines, SDF_EM_PX, SDF_SPREAD));
+        cache.insert((font, glyph), field.clone());
+        field
     }
 
     /// Colour raster of `glyph` at `size_px`, cached like [`bitmap`](Self::bitmap); `None` when the
@@ -358,11 +470,12 @@ impl Fonts {
     /// and PNG or BGRA bitmaps (`CBDT`, `sbix`), which are scaled from the nearest strike.
     pub fn color_glyph(&self, font: FontId, glyph: u16, size_px: f32) -> Option<Arc<GlyphImage>> {
         let key = (font, glyph, size_px.to_bits());
-        let mut cache = self.color_cache.lock().unwrap();
+        let mut cache = self.color_cache.lock().unwrap_or_else(|e| e.into_inner());
         cache
             .entry(key)
             .or_insert_with(|| {
-                let f = self.face(font)?.ttf()?;
+                let face = self.face(font)?;
+                let f = face.ttf()?;
                 color::render(&f, glyph, size_px).map(Arc::new)
             })
             .clone()

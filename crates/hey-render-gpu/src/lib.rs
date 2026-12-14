@@ -523,12 +523,12 @@ impl GpuRenderer {
             cache: None,
         });
         let sdf_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("hey-sdf-atlas"),
+            label: Some("hey-msdf-atlas"),
             size: wgpu::Extent3d { width: atlas::PAGE, height: atlas::PAGE, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -1175,7 +1175,7 @@ impl GpuRenderer {
             }
             let id = g.id as u16;
             let key = (run.font, id, 0);
-            let field = fonts.sdf(run.font, id);
+            let field = fonts.msdf(run.font, id);
             if field.w == 0 || field.h == 0 {
                 continue;
             }
@@ -1192,7 +1192,7 @@ impl GpuRenderer {
                                 aspect: wgpu::TextureAspect::All,
                             },
                             &field.data,
-                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(field.w), rows_per_image: Some(field.h) },
+                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(field.w * 4), rows_per_image: Some(field.h) },
                             wgpu::Extent3d { width: field.w, height: field.h, depth_or_array_layers: 1 },
                         );
                     }

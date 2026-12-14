@@ -2,10 +2,13 @@
 
 //! Text layout: measuring, word/grapheme wrapping, alignment, multiline, "…".
 //!
-//! Bidi: lines are reordered visually (UAX #9, levels from `unicode-bidi`); no glyph mirroring yet.
+//! Bidi: lines are reordered visually (UAX #9, levels from `unicode-bidi`), with HarfBuzz/harfrust
+//! RTL glyph mirroring for paired punctuation.
 //!
-//! Shaping: words are shaped with harfrust (kerning, ligatures, Arabic joining) per font and
-//! direction run; fontdue only rasterizes by glyph id (see ADR-8). Wrapping units are graphemes.
+//! Shaping: entire font/direction runs across whitespace within a paragraph are shaped together
+//! with harfrust (kerning across spaces, ligatures, contextual alternates, Arabic joining, and
+//! `GPOS` horizontal + vertical mark attachment `x_offset` / `y_offset` for Hebrew niqqud &
+//! cantillation and Arabic harakat). Wrapping units remain UAX #29 graphemes.
 
 use crate::fonts::{FontId, Fonts};
 use hey_core::{Color, Point};
@@ -78,6 +81,8 @@ pub struct PlacedGlyph {
     pub id: u16,
     /// Pen X relative to the left edge of the layout.
     pub x: f32,
+    /// Vertical offset upwards from the line's baseline in px (`GPOS` mark positioning).
+    pub y_offset: f32,
     /// Horizontal advance in px.
     pub advance: f32,
     /// Byte offset of the character in the source text (for caret and hit-test).
@@ -133,8 +138,6 @@ struct Run {
     chars: Vec<(usize, char)>,
 }
 
-/// Splits `chars` into runs by fallback font and by strong direction.
-/// The font and direction stick to neutral characters, marks and joiners.
 /// `Some(true)` for strong RTL, `Some(false)` for strong LTR, `None` for neutrals.
 fn strong_rtl(ch: char) -> Option<bool> {
     match unicode_bidi::bidi_class(ch) {
@@ -150,25 +153,61 @@ fn default_ignorable(ch: char) -> bool {
     matches!(ch, '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
 }
 
-fn split_runs(fonts: &Fonts, chain: &[FontId], chars: &[(usize, char)]) -> Vec<Run> {
+fn is_attaching_mark(ch: char) -> bool {
+    matches!(unicode_bidi::bidi_class(ch), unicode_bidi::BidiClass::NSM | unicode_bidi::BidiClass::BN)
+}
+
+/// Picks the best font for `(byte, ch)` considering any immediately following combining marks
+/// (e.g. a space or dotted circle followed by Hebrew niqqud or Arabic harakat in a fallback font).
+fn pick_base_font(fonts: &Fonts, chain: &[FontId], chars: &[(usize, char)], idx: usize) -> Option<FontId> {
+    let ch = chars[idx].1;
+    let (primary, _) = fonts.pick(chain, ch)?;
+    for &(_, next_ch) in &chars[idx + 1..] {
+        if default_ignorable(next_ch) {
+            continue;
+        }
+        if is_attaching_mark(next_ch) {
+            if fonts.glyph_index(primary, next_ch).is_none() {
+                if let Some((mark_font, _)) = fonts.pick(chain, next_ch) {
+                    if fonts.glyph_index(mark_font, ch).is_some() {
+                        return Some(mark_font);
+                    }
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    Some(primary)
+}
+
+fn split_runs(fonts: &Fonts, chain: &[FontId], chars: &[(usize, char)], info: Option<&BidiInfo<'_>>) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    for &(byte, ch) in chars {
-        let rtl_class = strong_rtl(ch);
+    for (idx, &(byte, ch)) in chars.iter().enumerate() {
+        let resolved_rtl = info.and_then(|bi| bi.levels.get(byte)).map(|l| l.is_rtl()).or_else(|| strong_rtl(ch));
+        let picked_font = pick_base_font(fonts, chain, chars, idx);
         if let Some(r) = runs.last_mut() {
-            // Marks and joiners stay with their base; other chars take the first chain font.
-            let attaches = matches!(unicode_bidi::bidi_class(ch), unicode_bidi::BidiClass::NSM | unicode_bidi::BidiClass::BN);
-            // Default-ignorable chars (ZWJ, variation selectors, tags) are invisible: the shaper
-            // hides them, so they stay with their base even when its font lacks them.
+            let attaches = is_attaching_mark(ch);
+            // Whitespace between two runs of the same font stays in `r.font` when the next
+            // non-whitespace character also belongs to `r.font`, enabling cross-whitespace
+            // kerning and contextual shaping even for fallback scripts.
+            let bridges_ws = ch.is_whitespace()
+                && fonts.glyph_index(r.font, ch).is_some()
+                && chars[idx + 1..]
+                    .iter()
+                    .enumerate()
+                    .find(|(_, &(_, c))| !c.is_whitespace() && !default_ignorable(c))
+                    .is_some_and(|(rel, _)| pick_base_font(fonts, chain, chars, idx + 1 + rel) == Some(r.font));
             let same_font = default_ignorable(ch)
-                || fonts.glyph_index(r.font, ch).is_some() && (attaches || fonts.pick(chain, ch).is_some_and(|(f, _)| f == r.font));
-            if same_font && rtl_class.is_none_or(|c| c == r.rtl) {
+                || bridges_ws
+                || (fonts.glyph_index(r.font, ch).is_some() && (attaches || picked_font == Some(r.font)));
+            if same_font && resolved_rtl.is_none_or(|c| c == r.rtl) {
                 r.chars.push((byte, ch));
                 continue;
             }
         }
-        let Some((font, _)) = fonts.pick(chain, ch) else { continue };
-        // Neutrals follow the previous run, or the next strong character at the start.
-        let rtl = rtl_class.unwrap_or_else(|| match runs.last() {
+        let Some(font) = picked_font else { continue };
+        let rtl = resolved_rtl.unwrap_or_else(|| match runs.last() {
             Some(r) => r.rtl,
             None => chars.iter().find_map(|&(_, c)| strong_rtl(c)).unwrap_or(false),
         });
@@ -176,32 +215,11 @@ fn split_runs(fonts: &Fonts, chain: &[FontId], chars: &[(usize, char)]) -> Vec<R
     }
     runs
 }
-
-/// Maximal runs of whitespace / non-whitespace with their byte offsets.
-fn chunks(s: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut start = 0;
-    let mut it = s.char_indices().peekable();
-    std::iter::from_fn(move || {
-        let (i, c) = it.next()?;
-        let ws = c.is_whitespace();
-        let mut end = i + c.len_utf8();
-        while let Some(&(j, d)) = it.peek() {
-            if d.is_whitespace() != ws {
-                break;
-            }
-            end = j + d.len_utf8();
-            it.next();
-        }
-        let from = std::mem::replace(&mut start, end);
-        Some((from, &s[from..end]))
-    })
-}
-
-/// Wrapping units (one per grapheme) for `word`, shaped as a whole so that kerning,
-/// ligatures and contextual forms work. A ligature puts its glyph on the first grapheme;
-/// the following graphemes become empty zero-width units.
-fn word_units(fonts: &Fonts, chain: &[FontId], size: f32, word: &str, base: usize) -> Vec<Unit> {
-    let mut units: Vec<Unit> = word
+/// Wrapping units (one per grapheme) for `segment`, shaped as a whole across whitespace so that
+/// kerning, ligatures, contextual forms and mark positioning work seamlessly across word boundaries.
+/// A ligature puts its glyph on the first grapheme; the following graphemes become empty zero-width units.
+fn paragraph_units(fonts: &Fonts, chain: &[FontId], size: f32, segment: &str, base: usize, info: Option<&BidiInfo<'_>>) -> Vec<Unit> {
+    let mut units: Vec<Unit> = segment
         .grapheme_indices(true)
         .map(|(gi, g)| Unit { glyphs: Vec::new(), w: 0.0, ws: g.chars().all(char::is_whitespace), byte: base + gi })
         .collect();
@@ -209,15 +227,21 @@ fn word_units(fonts: &Fonts, chain: &[FontId], size: f32, word: &str, base: usiz
         return units;
     }
     // Invisible bidi formatting characters take part in reordering but produce no glyph.
-    let chars: Vec<(usize, char)> = word.char_indices().filter(|&(_, c)| !is_bidi_control(c)).map(|(i, c)| (base + i, c)).collect();
-    for run in split_runs(fonts, chain, &chars) {
+    let chars: Vec<(usize, char)> = segment.char_indices().filter(|&(_, c)| !is_bidi_control(c)).map(|(i, c)| (base + i, c)).collect();
+    for run in split_runs(fonts, chain, &chars, info) {
         let shaped = fonts.shape(run.font, &run.chars, run.rtl, size).unwrap_or_else(|| {
             // Fallback without shaping: one glyph per character.
             run.chars
                 .iter()
                 .map(|&(byte, ch)| {
                     let id = fonts.glyph_index(run.font, ch).unwrap_or(0);
-                    crate::fonts::ShapedGlyph { id, cluster: byte, advance: fonts.advance(run.font, id, size), x_offset: 0.0 }
+                    crate::fonts::ShapedGlyph {
+                        id,
+                        cluster: byte,
+                        advance: fonts.advance(run.font, id, size),
+                        x_offset: 0.0,
+                        y_offset: 0.0,
+                    }
                 })
                 .collect()
         });
@@ -233,6 +257,7 @@ fn word_units(fonts: &Fonts, chain: &[FontId], size: f32, word: &str, base: usiz
                 font: run.font,
                 id: g.id,
                 x: u.w + g.x_offset,
+                y_offset: g.y_offset,
                 advance: g.advance,
                 byte: g.cluster,
                 end,
@@ -280,15 +305,18 @@ fn reorder<T>(items: &mut [T], levels: &[Level]) {
 pub fn layout(fonts: &Fonts, text: &str, style: &TextStyle) -> Layout {
     let size = style.size_px;
     let limit = style.max_width.filter(|_| style.wrap).unwrap_or(f32::INFINITY);
+    let base_level = style.rtl.map(|r| if r { Level::rtl() } else { Level::ltr() });
+    let info = (base_level.is_some() || !text.is_ascii()).then(|| BidiInfo::new(text, base_level));
     let mut lines: Vec<Vec<Unit>> = Vec::new();
 
     let mut base = 0;
     for para in text.split('\n') {
         let mut cur: Vec<Unit> = Vec::new();
         let mut curw = 0.0;
-        // Shape whole whitespace-delimited chunks so that features may span punctuation
-        // (`->`); wrapping still happens on UAX #29 word boundaries.
-        let mut shaped = chunks(para).flat_map(|(ci, chunk)| word_units(fonts, &style.chain, size, chunk, base + ci)).peekable();
+        // Shape the entire paragraph across whitespace so OpenType kerning, contextual
+        // alternates and mark positioning span word boundaries; wrapping still splits on
+        // UAX #29 word boundaries.
+        let mut shaped = paragraph_units(fonts, &style.chain, size, para, base, info.as_ref()).into_iter().peekable();
         for (wi, word) in para.split_word_bound_indices() {
             let end = base + wi + word.len();
             let mut units = Vec::new();
@@ -332,16 +360,17 @@ pub fn layout(fonts: &Fonts, text: &str, style: &TextStyle) -> Layout {
         }
     }
     if style.ellipsis {
-        let last = lines.last_mut().expect("at least one line");
-        if truncated || line_width(last) > width_limit {
-            trim_end(last);
-            let tail = last.last().map_or(text.len(), |u| u.byte + 1);
-            let dots = word_units(fonts, &style.chain, size, "…", tail);
-            let dots_w = line_width(&dots);
-            while !last.is_empty() && line_width(last) + dots_w > width_limit {
-                last.pop();
+        if let Some(last) = lines.last_mut() {
+            if truncated || line_width(last) > width_limit {
+                trim_end(last);
+                let tail = last.last().map_or(text.len(), |u| u.byte + 1);
+                let dots = paragraph_units(fonts, &style.chain, size, "…", tail, None);
+                let dots_w = line_width(&dots);
+                while !last.is_empty() && line_width(last) + dots_w > width_limit {
+                    last.pop();
+                }
+                last.extend(dots);
             }
-            last.extend(dots);
         }
     }
 
@@ -355,8 +384,6 @@ pub fn layout(fonts: &Fonts, text: &str, style: &TextStyle) -> Layout {
     let content_w = lines.iter().map(|l| line_width(l)).fold(0.0, f32::max);
     let box_w = style.max_width.unwrap_or(content_w);
 
-    let base_level = style.rtl.map(|r| if r { Level::rtl() } else { Level::ltr() });
-    let info = (base_level.is_some() || !text.is_ascii()).then(|| BidiInfo::new(text, base_level));
     let mut last_rtl = style.rtl.unwrap_or(false);
 
     let out: Vec<Line> = lines
@@ -451,7 +478,7 @@ impl Layout {
         for line in &self.lines {
             let mut cur: Option<GlyphRun> = None;
             for g in &line.glyphs {
-                let glyph = Glyph { id: g.id as u32, x: origin.x + g.x, y: origin.y + line.baseline };
+                let glyph = Glyph { id: g.id as u32, x: origin.x + g.x, y: origin.y + line.baseline - g.y_offset };
                 match &mut cur {
                     Some(r) if r.font == g.font => r.glyphs.push(glyph),
                     _ => {

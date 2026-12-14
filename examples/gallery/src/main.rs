@@ -1,21 +1,24 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
-//! Widget showcase: tabs, buttons, input, selection, progress, data, commands and values.
+//! Widget showcase: tabs, buttons, input, selection, progress, data, commands, values, optics, and 0.3.4 motion/RTL/docking.
 //! State lives in `Model`.
 
-use hey_core::{Callback, Insets};
-use hey_layout::{Axis, Style};
+use hey_core::{Callback, Color, Insets, Point, Rect, Size};
+use hey_draw::{BlendMode, Border, DisplayList, DrawCmd, Transform2D};
+use hey_layout::{Axis, Direction, Style};
 use hey_materials::{GlassPanel, MaterialPreset};
 use hey_shell::{App, Command};
-use hey_style::Variant;
+use hey_style::{Variant, WidgetState};
 use hey_widgets::{
-    Button, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, Dropdown, Label, List, MenuBar, MenuItem, NumberInput,
-    ProgressBar, Radio, RadioGroup, Slider, SortOrder, Splitter, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent,
-    TreeItem, TreeView, View,
+    dock_view_interactive, A11y, Button, Canvas, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, Dock, DockEvent,
+    DockNode, Dropdown, Env, Label, List, MenuBar, MenuItem, NumberInput, PanelId, ProgressBar, Radio, RadioGroup, Role, Slider, SortOrder,
+    Splitter, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent, TreeItem, TreeView, VariableAxis, VariableLabel,
+    View, Widget,
 };
 use std::{cell::Cell, rc::Rc};
 
-const TABS: [&str; 8] = ["Buttons", "Input", "Selection", "Progress", "Data", "Commands", "Values", "Optics"];
+const TABS: [&str; 10] =
+    ["Buttons", "Input", "Selection", "Progress", "Data", "Commands", "Values", "Optics", "Motion & Text", "Dock & RTL"];
 /// Planets: name, mean radius in km, moons.
 const PLANETS: [(&str, u32, u32); 8] = [
     ("Mercury", 2440, 0),
@@ -47,6 +50,10 @@ enum Msg {
     Command(&'static str),
     Number(f64),
     Date(Date),
+    ToggleMorph,
+    RtlCheck(bool),
+    RtlSlide(f32),
+    Dock(DockEvent),
 }
 
 struct Model {
@@ -67,6 +74,10 @@ struct Model {
     command: String,
     number: f64,
     date: Date,
+    morph_expanded: bool,
+    rtl_check: bool,
+    rtl_slider: f32,
+    dock: Dock,
 }
 
 fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
@@ -90,6 +101,12 @@ fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
         Msg::Command(c) => m.command = format!("Command: {c}"),
         Msg::Number(v) => m.number = v,
         Msg::Date(d) => m.date = d,
+        Msg::ToggleMorph => m.morph_expanded = !m.morph_expanded,
+        Msg::RtlCheck(v) => m.rtl_check = v,
+        Msg::RtlSlide(v) => m.rtl_slider = v,
+        Msg::Dock(ev) => {
+            m.dock.apply(ev);
+        }
     }
     Command::none()
 }
@@ -100,6 +117,55 @@ fn label(key: &'static str, text: String) -> View<Msg> {
 
 fn button(label: &'static str, variant: Variant) -> View<Msg> {
     View::leaf(label, variant as u8, move |ui, p| Button::add(ui, p, label, variant, Callback::new(move |_| Msg::Clicked(label))))
+}
+
+/// Custom surface card used to showcase full layout morphing of size, chamfer, Oklab colour, and group opacity.
+struct MorphSurface {
+    fill: Color,
+    chamfer: f32,
+}
+
+impl Widget<Msg> for MorphSurface {
+    fn paint(&self, env: &Env, rect: Rect, _state: WidgetState, out: &mut DisplayList) {
+        out.push(DrawCmd::Rect {
+            rect,
+            fill: self.fill,
+            border: Some(Border { width: 1.5, color: env.theme.palette.line }),
+            chamfer: self.chamfer,
+            shadow: None,
+        });
+    }
+}
+
+/// Builds a `DisplayList` showcasing `PushLayer` (`Screen` blend) and `PushTransform` (rotation + scale).
+fn layers_and_transforms_list() -> DisplayList {
+    let mut dl = DisplayList::new();
+    dl.push(DrawCmd::Rect {
+        rect: Rect::new(0.0, 0.0, 220.0, 88.0),
+        fill: Color::hex(0x131722),
+        border: Some(Border { width: 1.0, color: Color::hex(0x2E3446) }),
+        chamfer: 8.0,
+        shadow: None,
+    });
+    dl.push(DrawCmd::Rect {
+        rect: Rect::new(22.0, 16.0, 72.0, 56.0),
+        fill: Color::hex(0x1E88E5),
+        border: None,
+        chamfer: 10.0,
+        shadow: None,
+    });
+    dl.push(DrawCmd::PushLayer { opacity: 0.88, blend: BlendMode::Screen });
+    dl.push(DrawCmd::PushTransform(Transform2D::rotate_around(0.24, Point::new(105.0, 44.0))));
+    dl.push(DrawCmd::Rect {
+        rect: Rect::new(66.0, 16.0, 78.0, 52.0),
+        fill: Color::hex(0xFF6D00),
+        border: None,
+        chamfer: 12.0,
+        shadow: None,
+    });
+    dl.push(DrawCmd::PopTransform);
+    dl.push(DrawCmd::PopLayer);
+    dl
 }
 
 /// The planets in the table's order.
@@ -162,6 +228,111 @@ fn data_page(m: &Model) -> Vec<View<Msg>> {
         ),
         label("data-sel", format!("Tree: {}; table: {}", m.tree, m.planet)),
     ]
+}
+
+fn motion_page(m: &Model) -> Vec<View<Msg>> {
+    let (w, h, chamfer, hex, opacity, tag): (f32, f32, f32, u32, f32, &str) = if m.morph_expanded {
+        (280.0, 84.0, 20.0, 0xD84315, 1.0, "Expanded • Oklab Coral • 20px chamfer")
+    } else {
+        (190.0, 56.0, 4.0, 0x1565C0, 0.62, "Compact • 62% PushLayer")
+    };
+    let fill = Color::hex(hex);
+
+    let scroll_items: Vec<View<Msg>> = (0..10)
+        .map(|i| {
+            VariableLabel::new(
+                format!("Scroll wheel here #{i} — weight springs with scroll speed"),
+                vec![VariableAxis::weight(360.0).on_hover(760.0).on_scroll(280.0).clamp(150.0, 900.0)],
+            )
+            .font_size(16.0)
+            .view(u64::from(i as u32 + 100))
+        })
+        .collect();
+
+    vec![
+        VariableLabel::new("MSDF Kinetic Headline (hover & press me)", vec![VariableAxis::weight(340.0).on_hover(820.0).on_press(900.0)])
+            .font_size(48.0)
+            .view("msdf-headline"),
+        View::container(
+            "motion-row",
+            Style::row().gap(16.0),
+            vec![
+                Canvas::from_list(layers_and_transforms_list())
+                    .size(220.0, 88.0)
+                    .a11y(A11y::new(Role::Image, "PushLayer Screen + PushTransform rotate"))
+                    .view("layer-canvas", ()),
+                View::container(
+                    "morph-col",
+                    Style::column().gap(8.0),
+                    vec![
+                        View::leaf("morph-btn", m.morph_expanded, |ui, p| {
+                            Button::add(ui, p, "Toggle Full Morph", Variant::Primary, Callback::new(|_| Msg::ToggleMorph))
+                        }),
+                        View::widget(
+                            "morph-card",
+                            Style::column().size(w, h).padding(Insets::all(12.0)),
+                            (chamfer.to_bits(), hex),
+                            move |_| MorphSurface { fill, chamfer },
+                            vec![label("morph-lbl", tag.into())],
+                        )
+                        .morph_opacity(opacity),
+                    ],
+                ),
+            ],
+        ),
+        View::container(
+            "kinetic-scroll",
+            Style::column().size(520.0, 96.0).padding(Insets::all(8.0)).gap(4.0).scroll(false, true),
+            scroll_items,
+        ),
+    ]
+}
+
+fn dock_and_rtl_page(m: &Model) -> Vec<View<Msg>> {
+    let dock_title = |p: PanelId| match p {
+        1 => "Inspector".into(),
+        2 => "Console".into(),
+        _ => "Preview".into(),
+    };
+    let dock_content = |p: PanelId| -> Vec<View<Msg>> {
+        let desc = match p {
+            1 => "Drag any dock tab onto Center to join tabs or Left/Right/Top/Bottom edges to split.",
+            2 => "Console output: cross-whitespace shaping & MSDF active.",
+            _ => "Preview pane: live dock tree updates via Dock::apply.",
+        };
+        vec![View::container("dock-pad", Style::column().padding(Insets::all(10.0)), vec![label("dock-desc", desc.into())])]
+    };
+
+    let dock_box = match m.dock.main() {
+        Some(root) => View::container(
+            "dock-host",
+            Style::column().size(540.0, 165.0),
+            vec![dock_view_interactive(root, &dock_title, &dock_content, &Callback::new(Msg::Dock))],
+        ),
+        None => label("dock-empty", "No dock panels".into()),
+    };
+
+    let rtl_chk = m.rtl_check;
+    let rtl_val = m.rtl_slider;
+    let rtl_subtree = View::container(
+        "rtl-subtree",
+        Style::column().direction(Direction::Rtl).size(540.0, 110.0).padding(Insets::all(10.0)).gap(6.0),
+        vec![
+            label("rtl-marks", "שָׁלוֹם עוֹלָם • مَرْحَبًا بِالْعَالَمِ (RTL Subtree + GPOS Marks)".into()),
+            View::container(
+                "rtl-controls",
+                Style::row().gap(16.0),
+                vec![
+                    View::leaf("rtl-cb", rtl_chk, move |ui, p| {
+                        Checkbox::add(ui, p, "Mirrored Check", rtl_chk, Callback::new(Msg::RtlCheck))
+                    }),
+                    View::leaf("rtl-sl", (), move |ui, p| Slider::add(ui, p, 0.0, 100.0, rtl_val, 220.0, Callback::new(Msg::RtlSlide))),
+                ],
+            ),
+        ],
+    );
+
+    vec![dock_box, rtl_subtree]
 }
 
 fn page(m: &Model) -> Vec<View<Msg>> {
@@ -228,7 +399,7 @@ fn page(m: &Model) -> Vec<View<Msg>> {
             DatePicker::new(m.date).label("Date").view("date", Callback::new(Msg::Date)),
             label("values", format!("Amount: {}, date: {}", m.number, m.date)),
         ],
-        _ => vec![
+        7 => vec![
             View::container(
                 "optics-row-1",
                 Style::row().gap(12.0),
@@ -269,6 +440,8 @@ fn page(m: &Model) -> Vec<View<Msg>> {
                 ],
             ),
         ],
+        8 => motion_page(m),
+        _ => dock_and_rtl_page(m),
     }
 }
 
@@ -286,7 +459,9 @@ fn view(m: &Model) -> Vec<View<Msg>> {
 }
 
 fn main() {
-    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/onest/Onest[wght].ttf");
+    let onest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/onest/Onest[wght].ttf");
+    let arabic = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/notosansarabic/NotoSansArabic[wdth,wght].ttf");
+    let hebrew = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/notosanshebrew/NotoSansHebrew[wdth,wght].ttf");
     let model = Model {
         tab: 0,
         last: "Press a button".into(),
@@ -305,8 +480,13 @@ fn main() {
         command: "Command: none yet".into(),
         number: 12.5,
         date: Date::new(2026, 12, 3).unwrap_or(Date::from_days_since_epoch(0)),
+        morph_expanded: false,
+        rtl_check: true,
+        rtl_slider: 35.0,
+        dock: Dock::new(DockNode::split(Axis::Row, 0.52, DockNode::group([1, 2]), DockNode::group([3]))),
     };
-    if let Err(e) = App::new(model).update(update).view(view).font(font).title("Hey — gallery").run() {
+    let _ = Size::new(0.0, 0.0);
+    if let Err(e) = App::new(model).update(update).view(view).font(onest).font(arabic).font(hebrew).title("Hey — gallery").run() {
         eprintln!("error: {e}");
     }
 }
