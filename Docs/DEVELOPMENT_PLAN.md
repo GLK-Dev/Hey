@@ -359,7 +359,12 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 - **Ф18 (`0.3.1`, в `main`):** десктоп-виджеты для сложных приложений (`Table`, `TreeView`, `MenuBar`, `CommandPalette`, `Splitter`, `NumberInput`, `DatePicker`) и `examples/explorer`.
 - **Ф19 (`0.3.2`, в `main`):** виртуализация 100k+ элементов, CPU tile damage tracking (64 px), инкрементальный layout абзацев в `TextArea`, perf-бюджет в CI.
 - **Ф20 (`0.3.3`, в `main` кроме ручного QA дикторов):** `Roving` tab index, аудит `KeyboardUnreachable`, polite live-regions (`Role::Status`), системный масштаб текста ОС.
-- **Ф21 (`0.3.4`):** `#![forbid(unsafe_code)]`, релизная санитизация геометрии (`NaN`/`±Inf`), неблокирующие запросы ОС с тайм-аутом, слои `PushLayer` / `PushTransform` в `hey-draw`, полный layout-морфинг, многоканальный MSDF, RTL-полировка, перетаскивание вкладок `Dock`, диакритика и `y_offset` в `hey-text`.
+- **Ф21 (`0.3.4`, выпущен):** `#![forbid(unsafe_code)]`, релизная санитизация геометрии (`NaN`/`±Inf`), неблокирующие запросы ОС с тайм-аутом, слои `PushLayer` / `PushTransform` в `hey-draw`, полный layout-морфинг (`Oklab` + `PushLayer`), многоканальный 3-цветный MSDF, пружинные оси вариативных шрифтов, RTL-полировка, перетаскивание вкладок `Dock`, шейпинг сквозь пробелы и `y_offset` в `hey-text`.
+- **Ф21.5 (`0.3.5`):** жидкое оптическое слияние SDF-поверхностей `GlassCluster` (`smin` smooth-union на CPU и GPU), перцептивные 2D бикубические градиенты `DrawCmd::MeshGradient` в `Oklab` и общее пространственное световое поле курсора `LightRig`.
+- **Ф21.6 (`0.3.6`):** компонентные Container Queries (`View::container_query` внутри `Dock`/`Splitter`), декларативные таймлайны прокрутки (`ScrollTimeline` / `ViewTimeline`), якорное позиционирование оверлеев (`Anchor` с авто-обходом коллизий `flip -> shift -> arrow`) и хореография ухода/каскада (`View::morph_exit`, `Stagger`).
+- **Ф21.7 (`0.3.7`):** векторные стейт-машины микро-анимаций иконок `VectorMachine` (`trim_path`, data-binding, *Magic Replace* морфинг иконок), магнитный ореол курсора `MagneticReticle` и процедурный микро-аудио DSP-синтезатор `SoundSynth` (0 байт ассетов, модуляция высоты/громкости от `Motion::velocity()`).
+- **Ф21.8 (`0.3.8`):** инкрементальная мемоизация поддеревьев `View::memo(key, deps, build)`, бесконечный пространственный граф узлов `NodeGraph` + `Minimap` (45° фасочные трассы и кривые Безье), многодорожечный `TimelineScrubber`, `DiffView`, многошаговые аккорды клавиш (Keychords) и `OmniBar`.
+- **Ф21.9 (`0.3.9`):** потоковый генеративный протокол `A2UI` / `AG-UI` поверх MCP в `hey-agent` (инкрементальный JSONL-стриминг нативных виджетов с пружинным морфингом и Human-in-the-Loop дифф-подтверждением) и интерактивная DevTools-студия по `Ctrl+Shift+F10` (box-model, dirty-tile heatmap, live OKLCH/Spring тюнер с экспортом в `themes.json` и кодогенерация `#[test]` из `App::time_travel`).
 - **Ф22 (`0.4.0 – 0.4.5`):** планшетный и стилус-трек (`PointerEvent`, арена жестов, `FlexWrap` + `Grid` + `Percent` в `hey-layout`, классы размеров окна, `OnScreenKeyboard`, `Polyline` + `InkCanvas`, `LowPower` GPU по умолчанию).
 - **Ф23 (`0.5.0`):** высокая производительность, отказоустойчивость GPU и данные — горячее восстановление после `Device Lost`, дисковый `PipelineCache`, zero-alloc кадр, SIMD/многопоточные тайлы CPU, квоты декодеров `ResourceLimits`, GPU scissored tile damage, LRU-атласы и фоновый `ImageStore`, OKLCH-градиенты, крейт графиков **`hey-charts`** и векторный экспорт **`hey-export`** (SVG/PDF).
 - **Ф24 (`0.6.0`):** безопасная десктоп-интеграция и масштабирование MVU — закалка `McpTcpBridge` (токен, лимиты, роли), `TextInput::sensitive()` + `zeroize` + `content_protected`, изоляция паник и `CancellationToken` в `Command`, типизированный внутренний Drag-and-Drop, `RichText`, `VirtualGrid`, `ColorPicker`, декодер `HVIF` и курсоры, frameless-окна, System Tray, уведомления ОС, `View::map` / `Command::map` и `Command::future`.
@@ -444,7 +449,12 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 | **M14** (Ф18, `0.3.1`) | `Table`, `TreeView`, меню, `CommandPalette`, `DatePicker` | `examples/explorer` собран только из библиотечных виджетов и проходит `Harness::audit` |
 | **M15** (Ф19, `0.3.2`) | виртуализация, CPU tile damage, perf-бюджет в CI | таблица 100k строк ≤ 16 мс на CPU в 1080p (~3.9 мс); частичное обновление перерисовывает < 50% пикселей |
 | **M16** (Ф20, `0.3.3`) | `Roving` tab index, `KeyboardUnreachable`, live-regions | каждый контрол достижим с клавиатуры по аудиту CI; NVDA озвучивает основные сценарии `explorer` |
-| **M17** (Ф21, `0.3.4`) | `forbid(unsafe_code)`, санитизация, `PushLayer`, морфинг, MSDF | 0 неподтверждённых `unsafe`/`.expect()`, каждый эффект покрыт тестом и показан в `gallery` |
+| **M17** (Ф21, `0.3.4`) | `forbid(unsafe_code)`, санитизация, `PushLayer`, морфинг, MSDF | 0 неподтверждённых `unsafe`/`.expect()`, v0.3.4 выпущен, все эффекты в `gallery` |
+| **M17.5** (Ф21.5, `0.3.5`) | `GlassCluster` SDF smooth-union, 2D `MeshGradient`, `LightRig` | CPU↔GPU паритет жидкого слияния стеклянных контролов и 2D OKLCH mesh-фона в `gallery` |
+| **M17.6** (Ф21.6, `0.3.6`) | Container Queries, `ScrollTimeline`, `Anchor`, `morph_exit` + `Stagger` | авто-перестроение карточек в `Splitter`, flip/shift поповеров у краёв и чистое затухание удаляемых ключей |
+| **M17.7** (Ф21.7, `0.3.7`) | `VectorMachine` иконки, `MagneticReticle`, DSP `SoundSynth` | детерминированные `trim_path` / Magic Replace переходы и процедурный звук от скорости пружин |
+| **M17.8** (Ф21.8, `0.3.8`) | `View::memo`, `NodeGraph` + `Minimap`, `TimelineScrubber`, `DiffView`, Keychords | пропуск 5k неизменённых узлов < 100 мкс (0 аллокаций `View`), интерактивный нод-граф и аккорды клавиш |
+| **M17.9** (Ф21.9, `0.3.9`) | стриминг `A2UI` / `AG-UI` в `hey-agent`, Live DevTools Studio | потоковая сборка UI от агента с гейтом подтверждения; экспорт `themes.json` и `#[test]` прямо из `Ctrl+Shift+F10` |
 | **M18** (Ф22, `0.4.0–0.4.5`) | тач, перо `InkCanvas`, `FlexWrap`/`Grid`, `LowPower` GPU | `explorer` и `tablet-demo` чисты по `audit` во всех классах размеров и режимах ввода |
 | **M19** (Ф23, `0.5.0`) | GPU recovery, zero-alloc, `ResourceLimits`, `hey-charts` | дашборд 60+ FPS (0 кучных аллокаций на частичном кадре), выживание при `Device Lost`, отказ на PNG-бомбах |
 | **M20** (Ф24, `0.6.0`) | защищённый MCP, `sensitive`/`zeroize`, DnD, `RichText`, HVIF | `explorer` с плитками и DnD; неавторизованный MCP отклоняется; паника воркера не вешает UI |
@@ -455,12 +465,17 @@ OS event (winit) → Input normalizer → HitTest/Focus → Action/Msg
 
 ---
 
-## 9. Ближайшие шаги (актуально на 2026-12-06)
+## 9. Ближайшие шаги (актуально на 2026-12-14, после релиза `v0.3.4`)
 
 Полный объём релизов и критерии приёмки: [ROADMAP.md](ROADMAP.md); отчёт ревизии плана: [PLAN_AUDIT_REPORT.md](PLAN_AUDIT_REPORT.md).
 
-1. **Завершить ручной QA `0.3.0–0.3.3`:** сессии с экранными дикторами (NVDA/Narrator на Windows, Orca на Linux), ввод через системный IME, переключение системной темы на лету и проверка Wayland/X11 файловых диалогов и DnD.
-2. **Выполнить релиз `0.3.4` (Ф21):** включить `#![forbid(unsafe_code)]`, санитизацию не-конечной геометрии и тайм-ауты системных запросов Linux; добавить `PushLayer` и `PushTransform` в `hey-draw`, довести layout-морфинг, многоканальный MSDF, RTL и `y_offset`.
+1. **Реализовать инновационный аддитивный трек `0.3.5–0.3.9` (Ф21.5–Ф21.9) перед `0.4.0`:**
+   - `0.3.5`: `GlassCluster` (SDF smooth-union слияние оптических поверхностей), 2D OKLCH `MeshGradient` и световое поле `LightRig`;
+   - `0.3.6`: компонентные Container Queries, `ScrollTimeline` / `ViewTimeline`, якорные оверлеи `Anchor` и `morph_exit` + `Stagger`;
+   - `0.3.7`: векторные стейт-машины иконок `VectorMachine`, магнитный курсор `MagneticReticle` и процедурный DSP-синтезатор `SoundSynth`;
+   - `0.3.8`: мемоизация поддеревьев `View::memo`, бесконечный `NodeGraph` + `Minimap`, `TimelineScrubber`, `DiffView`, Keychords и `OmniBar`;
+   - `0.3.9`: стриминговый генеративный протокол `A2UI` / `AG-UI` в `hey-agent` и интерактивная DevTools-студия (`Ctrl+Shift+F10`).
+2. **Параллельно закрыть ручной платформенный QA `0.3.x`:** сессии с экранными дикторами (NVDA/Narrator на Windows, Orca на Linux), системный IME, переключение системной темы на лету и проверка Wayland/X11 файловых диалогов и DnD.
 3. **Реализовать планшетный и адаптивный трек `0.4.0–0.4.5` (Ф22):** расширить `hey-layout` (`FlexWrap`, `Grid`, `Percent`), внедрить `PointerEvent`, арену жестов, классы размеров окна, `OnScreenKeyboard`, `Polyline`, `InkCanvas` и `LowPower` GPU по умолчанию.
 4. **Пройти трек производительности, безопасности и экосистемы `0.5.0–0.7.0` (Ф23–Ф25):** восстановление после `Device Lost`, `PipelineCache`, zero-alloc кадр, `ResourceLimits` декодеров, GPU tile damage, `hey-charts`, `hey-export`, защита `McpTcpBridge`, `sensitive` + `zeroize`, изоляция сбоев `Command`, внутренний DnD, `RichText`, HVIF, `cargo-deny`/`cargo-fuzz`, 100k soak-тест, `.heybug`, `hey-term` и `Docs/QA.md`.
 5. **Заморозить API в `0.8.0` и выпустить `1.0.0` (Ф26):** финальное ревью по [API_POLICY.md](API_POLICY.md), `cargo-semver-checks`, фиксация MSRV и публикация на `crates.io`.

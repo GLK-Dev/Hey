@@ -19,7 +19,7 @@ Open measurement gaps: macOS numbers and Linux on real hardware. Measure with th
 
 ## Current status (0.3.4, 2026-12-14)
 
-0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. 0.3.0 added Linux high contrast and reduced motion queries, the first-frame marker, CI doc and package gates and the release workflow. On `main` (unreleased), 0.3.1 (desktop widgets and `examples/explorer`), 0.3.2 (virtualization, CPU tile damage tracking and CI perf budgets) and the automated gates of 0.3.3 (roving tab index, `KeyboardUnreachable`, polite live-region status nodes and OS text-scale queries) are implemented; manual OS and screen-reader QA items remain open. See `PLAN_AUDIT_REPORT.md` for the full 2026-12-06 roadmap and architecture audit.
+0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. 0.3.0 added Linux high contrast and reduced motion queries, the first-frame marker, CI doc and package gates and the release workflow. 0.3.4 shipped the desktop widget suite (`0.3.1`), 100k-row virtualization and CPU 64 px tile damage tracking (`0.3.2`), roving tab index and live-region status nodes (`0.3.3`), `#![forbid(unsafe_code)]`, geometry sanitization, `PushLayer` / `PushTransform`, full Oklab/layer layout morphing, 3-channel MSDF & spring variable typography, RTL polish, and pointer-draggable dock tabs (`0.3.4`); manual OS and screen-reader QA items remain open. Releases `0.3.5`–`0.3.9` form an additive innovation bridge (fluid optical fusion, mesh gradients, container queries, scroll-driven timelines, vector state-machine icons, procedural audio synth, `View::memo`, `NodeGraph`, streaming `A2UI` and Live DevTools Studio) leading into the `0.4.0` touch and pen input model.
 
 ## 0.1.0 release gate (open items moved to 0.7.0 and 0.8.0)
 
@@ -177,6 +177,64 @@ Goal: close the open items of Phase 12, compositing layers, the differentiators,
 Note: Touch drag and fling velocity into `Scroller` moved to `0.4.0`. The API freeze candidate (formerly numbered `0.3.5`) moved to `0.8.0` so that the tablet/touch (`0.4.x`), graphics/charts (`0.5.0`), desktop-integration (`0.6.0`) and reliability/DX (`0.7.0`) tracks can settle Public-tier APIs first.
 
 Acceptance: every listed item has a golden or behaviour test, and the gallery shows each effect.
+
+## Next-generation optics, choreography, pro-tools and agentic studio track (0.3.5 – 0.3.9)
+
+All releases in `0.3.5`–`0.3.9` are strictly additive (`0.3.x` SemVer-compatible per `API_POLICY.md`) and maintain deterministic CPU↔GPU parity before `0.4.0` introduces the unified touch and pen input model.
+
+### 0.3.5: fluid optical fusion, OKLCH mesh gradients and spatial cursor light field
+
+Goal: elevate `hey-draw` and `hey-materials` beyond isolated glass rectangles into physically merging SDF clusters, procedural 2D OKLCH colour fields, and shared spatial illumination on both CPU and GPU.
+
+- [ ] SDF Smooth-Union Liquid-Glass Clusters (`GlassCluster` / `DrawCmd::MaterialGroup` in `hey-draw`, `hey-materials`, `hey-render-cpu` and `hey-render-gpu`): evaluate polynomial smooth-minimum union (`smin(d1, d2, k)`) across grouped chamfered/rounded optical surfaces so approaching pills, floating action buttons, dock badges and split toolbars physically stretch, bridge their Fresnel rims and refraction normals like droplets of liquid glass, and separate under spring physics.
+- [ ] Perceptual 2D `MeshGradient` (`DrawCmd::MeshGradient`): `N × M` Hermite/bicubic control lattice (`Point` + tangent handles + `Oklch` / `HdrColor`) interpolated in perceptual `Oklab` without grey dead-zones or raster textures, tile-cached on `CpuRenderer` and evaluated analytically in WGSL on `GpuRenderer`, with optional `Env::clock_ms()` organic phase drift (frozen automatically under `prefers-reduced-motion`).
+- [ ] Shared pointer-proximity spatial light field (`LightRig` in `Env` and `hey-materials`): neighbouring `GlassPanel`, `BrushedMetal` and `ChamferedCrystal` surfaces share a unified virtual cursor light source so specular edge highlights illuminate adjacent borders before pointer entry, disabled automatically in reduced-motion or low-power mode.
+
+Acceptance: CPU↔GPU parity tests pass for `GlassCluster` smooth-union merging and 2D `MeshGradient` interpolation; `examples/gallery` showcases interactive merging glass pills, a live OKLCH mesh backdrop, and shared border illumination.
+
+### 0.3.6: container queries, scroll-driven timelines, anchor positioning and exit choreography
+
+Goal: declarative component-level responsiveness, scroll-linked motion, collision-free floating popovers, and exit/stagger choreography without manual coordinate math in `Model`.
+
+- [ ] Component-level Container Queries (`View::container_query` in `hey-layout` and `hey-widgets`): rebuild or switch a component's view structure from the measured logical width/height of its *enclosing parent pane* (such as a resized `Splitter` or `Dock` panel) rather than the root window size.
+- [ ] Declarative Scroll-Driven Timelines (`ScrollTimeline` and `ViewTimeline`): bind `Transform2D` (scale, parallax), `PushLayer` opacity, `Material` blur/refraction, and `VariableAxis` typography directly to normalized scroll progress `0.0..=1.0` or viewport entry/exit progress, deterministically and without `Msg` round-trips.
+- [ ] Collision-aware Anchor Positioning (`Anchor` in `Overlays`): tether popovers, hovercards, inline completion menus, and contextual toolbars to any target `Key` or `NodeId` (`BottomStart`, `TopCenter`, `TrailingStart`, etc.) with an automatic `flip -> shift -> arrow-tether` collision solver bounded by viewport and scroll-clip rects.
+- [ ] Exit morphing and cascade stagger (`View::morph_exit` and `Stagger` in `hey-widgets`): retain departing keyed subtrees in a non-interactive ghost layer until their exit spring (`scale + opacity`) settles, and support index-based spring stagger (`Stagger::ms(dt)`) on mounting or reordering lists and grids.
+
+Acceptance: headless `Harness` tests verify container-query layout switching inside a `Splitter`, scroll-timeline progress determinism, anchor flip/shift at all four viewport edges, and smooth exit/stagger settling (`!ui.animating()`).
+
+### 0.3.7: parametric vector micro-machines, magnetic reticle and procedural UI audio synth
+
+Goal: tactile, zero-asset micro-interactions across icons, pointer reticles, and velocity-coupled sound design.
+
+- [ ] Parametric Vector Micro-Machines (`VectorMachine` in `hey-icons` and `hey-widgets`): pure-Rust state-driven vector icon rigs with animated stroke `trim_path` (`start..end` draw-on checkmarks, spinners, progress rings), `WidgetState` and `0.0..=1.0` data-bound node transforms, and spring-driven *Magic Replace* morphing between icon states (`Play <-> Pause`, `Menu <-> Close`, `Copy -> Check`).
+- [ ] Magnetic morphing pointer reticle (`MagneticReticle`, opt-in on toolbar/icon buttons): spatial cursor aura that smoothly wraps and pulls compact interactive icons (`2–3 px` spring parallax) on hover, bypassed automatically when `prefers-reduced-motion` is active.
+- [ ] Zero-asset procedural UI audio micro-synthesizer (`SoundSynth`, optional feature with 0 bytes of WAV assets): compact mathematical modal/waveguide DSP generator (glass ticks, soft mechanical detents, liquid-cluster snap tones) whose pitch and gain modulate continuously with real `Motion::velocity()` and slider step rate; silenced automatically under OS mute or `prefers-reduced-motion` (and bridged into `0.6.0`'s `SoundSink`).
+
+Acceptance: deterministic unit/golden tests cover `VectorMachine` `trim_path` and icon state transitions, `MagneticReticle` hit-box invariance and reduced-motion bypass, and `SoundSynth` sample determinism and auto-mute rules.
+
+### 0.3.8: subtree view memoization, infinite NodeGraph canvas, timeline scrubber and keychords
+
+Goal: pro-tool spatial widgets and O(1) subtree skip optimization for complex IDEs, AI workflow editors, and telemetry dashboards.
+
+- [ ] Subtree View Memoization (`View::memo(key, deps, build)`): skip invoking `build` and allocating child `View` trees altogether when `deps: impl Hash` matches the live node's memoized dependency hash, pairing with `0.3.2` CPU tile damage so localized updates in 10k-widget windows incur zero allocations on unchanged branches.
+- [ ] Infinite spatial `NodeGraph` and `Minimap` (`hey-widgets`): zoom/pan infinite canvas (`PushTransform` + viewport culling) with typed input/output ports, magnetic wire snapping, dual wire styles (45° chamfered industrial traces and cubic Bézier cables), marquee multi-selection, node dragging, and a live interactive `Minimap`.
+- [ ] Multi-track `TimelineScrubber` and `DiffView`: zoomable frame/millisecond keyframe & telemetry scrubber (reusable as a visual front-end for `App::time_travel`) plus a virtualized side-by-side and unified `DiffView` for text, code, and structured state diffs.
+- [ ] Multi-stroke Keychord sequences & contextual `OmniBar`: multi-key chord state machine in `Ui` (`Ctrl+K Ctrl+S`, `g g`, leader-key chord hints after a 400 ms pause) and a parameterized Raycast/Linear-style `OmniBar` with argument slots and live preview.
+
+Acceptance: benchmark confirms `View::memo` skips unchanged 5,000-node subtrees in `< 100 µs` with zero child `View` allocations; `Harness` tests cover `NodeGraph` port wiring/panning/zooming, `TimelineScrubber` scrubbing, `DiffView` hunks, and two-stroke keychord dispatch + Escape timeout.
+
+### 0.3.9: streaming A2UI / AG-UI generative protocol and interactive Live DevTools Studio
+
+Goal: turn `hey-agent` and the built-in `Ctrl+Shift+F10` inspector into a streaming agentic UI runtime and live visual design studio.
+
+- [ ] Streaming `A2UI` / `AG-UI` generative UI protocol (`hey-agent`): incremental JSONL delta streaming over MCP where AI agents stream native Hey layouts (`Table`, `NodeGraph`, `GlassPanel`, forms, `VariableLabel`) token-by-token with spring mount morphing, two-way typed data-model bindings, and *Human-in-the-Loop Approval Gates* (visual `DiffView` preview overlay before an agent executes gated actions).
+- [ ] Interactive Live DevTools Studio (`Ctrl+Shift+F10` upgrade, feature-gated for release builds):
+  - Click-to-pick widget picker with live flex-constraint & margin/padding box-model overlay, per-widget APCA `Lc` contrast badge, and real-time 64×64 dirty-tile heatmap.
+  - Live **OKLCH Theme & Spring Studio**: interactive sliders for accent hue/chroma, chamfer radii, optical material IOR/dispersion, and `Spring` response/damping with 1-click JSON export to `themes.json`.
+  - Visual **Time-Travel Filmstrip & Test Codegen**: scrub `App::time_travel()` snapshots on `TimelineScrubber` and export any recorded interaction sequence directly into a runnable `#[test]` using `hey-test`.
+
+Acceptance: an end-to-end `hey-agent` test streams a multi-widget `A2UI` surface incrementally, pauses at a Human-in-the-Loop approval gate, and resumes on user confirmation; DevTools Studio round-trips a live-tuned theme to valid `themes.json` and generates a compiling `hey-test` regression snippet.
 
 ## Tablet and touch track (0.4.x)
 
@@ -350,8 +408,8 @@ OPEN QUESTION: Should crates.io publishing happen at 0.8.0 as planned, or earlie
 
 - Phase 13: `vello` / `vello_hybrid` rich compute-vector path, 2.5D spatial transforms, `DrawCmd::CustomPass` for embedded `wgpu` 3D viewports and zero-copy external video sinks.
 - Phase 15: `hey-remote`, networked `DisplayList` delta streaming (WebSocket / WebTransport QUIC) and collaborative multi-cursor overlays.
-- Phase 16 developer experience: reactive signals on top of MVU, ergonomic `ui!{}` macro, live hot-reload of views and WGSL material shaders, and a full DevTools studio (3D exploded layer view, overdraw heatmap, live OKLCH/spring tuner).
-- Phase 16 spatial & universal targets: `InfiniteCanvas` + node-graph with 50k+ nodes; `wasm32` + WebGPU target; mobile backends (Android first, see the `0.4.x` tablet track, then iOS).
+- Phase 16 developer experience (beyond `0.3.9`'s Live DevTools Studio): reactive signals on top of MVU, ergonomic `ui!{}` macro, live hot-reload of Rust view literals and custom WGSL material shaders, and a 3D exploded layer / GPU overdraw profiler.
+- Phase 16 massive-scale spatial & universal targets (beyond `0.3.8`'s `NodeGraph`): GPU-instanced level-of-detail clustering for 50k+ canvas nodes; `wasm32` + WebGPU browser target; mobile backends (Android first, see the `0.4.x` tablet track, then iOS).
 - Sandboxed plugin UI extensions: third-party WASI/IPC plugins emitting validated `UiPatch` trees rendered natively by the host at 120 fps.
 - macOS native menu bar, text-scale reader and manual QA once local Mac hardware is available.
 

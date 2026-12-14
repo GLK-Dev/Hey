@@ -156,7 +156,7 @@ Windows is the primary target and the only platform with manual QA so far. Linux
 
 ## What's next
 
-0.3.4 completes the desktop foundation track (`Table`, `TreeView`, menus, command palette, `Splitter`, 100k-row virtualization, CPU tile damage tracking, roving tab index, compositing layers & 2D transforms, full Oklab/layer layout morphing, 3-channel MSDF & spring variable typography, RTL polish, and pointer-draggable dock tabs). Next: 0.4.x brings touch, pen and adaptive tablet input; 0.5.0 adds vector graphics and charts; 0.6.0–0.8.0 cover desktop integration, reliability/DX and the API freeze before 1.0. See the [roadmap](Docs/ROADMAP.md).
+0.3.4 shipped the desktop foundation track (`Table`, `TreeView`, menus, command palette, `Splitter`, 100k-row virtualization, CPU tile damage tracking, roving tab index, compositing layers & 2D transforms, full Oklab/layer layout morphing, 3-channel MSDF & spring variable typography, RTL polish, and pointer-draggable dock tabs). Next: `0.3.5`–`0.3.9` add fluid SDF `GlassCluster` fusion and 2D OKLCH `MeshGradient`, container queries and scroll-driven timelines, vector state-machine icons and procedural UI audio synthesis, `View::memo` with an infinite `NodeGraph` canvas and keychords, plus streaming `A2UI` agentic UI and a Live DevTools Studio; `0.4.x` brings touch, pen and adaptive tablet input; `0.5.0`–`0.8.0` cover charts, desktop OS integration, reliability gates and the API freeze before `1.0`. See the [roadmap](Docs/ROADMAP.md).
 
 ## Contributing
 
