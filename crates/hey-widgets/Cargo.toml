@@ -10,16 +10,16 @@ repository.workspace = true
 description = "Widget set and UI tree for the Hey UI framework"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.3.0" }
-hey-layout = { path = "../hey-layout", version = "0.3.0" }
-hey-style = { path = "../hey-style", version = "0.3.0" }
-hey-text = { path = "../hey-text", version = "0.3.0" }
-hey-draw = { path = "../hey-draw", version = "0.3.0" }
+hey-core = { path = "../hey-core", version = "0.3.4" }
+hey-layout = { path = "../hey-layout", version = "0.3.4" }
+hey-style = { path = "../hey-style", version = "0.3.4" }
+hey-text = { path = "../hey-text", version = "0.3.4" }
+hey-draw = { path = "../hey-draw", version = "0.3.4" }
 tracing = { workspace = true }
-hey-icons = { path = "../hey-icons", version = "0.3.0" }
-hey-render-cpu = { path = "../hey-render-cpu", version = "0.3.0" }
-hey-motion = { path = "../hey-motion", version = "0.3.0" }
-hey-i18n = { path = "../hey-i18n", version = "0.3.0" }
+hey-icons = { path = "../hey-icons", version = "0.3.4" }
+hey-render-cpu = { path = "../hey-render-cpu", version = "0.3.4" }
+hey-motion = { path = "../hey-motion", version = "0.3.4" }
+hey-i18n = { path = "../hey-i18n", version = "0.3.4" }
 
 [dev-dependencies]
 criterion = { workspace = true }

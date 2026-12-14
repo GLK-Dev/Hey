@@ -7,7 +7,7 @@
   <a href="https://glk-dev.github.io/Hey/"><img src="https://img.shields.io/badge/site-glk--dev.github.io%2FHey-F5A623" alt="Website"></a>
   <a href="https://glk-dev.github.io/Hey/wiki/"><img src="https://img.shields.io/badge/docs-wiki-00E5FF" alt="Wiki"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-GUIL--1.0-blue" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.3.0-F5A623" alt="Version 0.3.0">
+  <img src="https://img.shields.io/badge/version-0.3.4-F5A623" alt="Version 0.3.4">
   <img src="https://img.shields.io/badge/rust-stable-orange" alt="Rust stable">
 </p>
 
@@ -17,7 +17,7 @@
 
 [Website](https://glk-dev.github.io/Hey/) · [Wiki](https://glk-dev.github.io/Hey/wiki/) · [Getting started](Docs/GETTING_STARTED.md) · [Cookbook](Docs/COOKBOOK.md) · [What's new](Docs/WHATS_NEW.md) · [Roadmap](Docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
 
-> **Status:** 0.3.0, pre-1.0. The API may change between minor versions (see the [API policy](Docs/API_POLICY.md)). The crates are not published to crates.io yet; use a path or git dependency.
+> **Status:** 0.3.4, pre-1.0. The API may change between minor versions (see the [API policy](Docs/API_POLICY.md)). The crates are not published to crates.io yet; use a path or git dependency.
 
 <p align="center">
   <img src="site/assets/screenshot-dark.png" alt="Gallery, dark theme" width="32%">
@@ -156,7 +156,7 @@ Windows is the primary target and the only platform with manual QA so far. Linux
 
 ## What's next
 
-0.3.0 reads Linux high contrast and reduced motion from the OS and automates releases (Linux manual QA is still open); 0.4.0 adds the widgets desktop tools need (`Table`, `TreeView`, menu bar, command palette, `Splitter`); 0.5.0 targets large data and performance; later releases cover accessibility, motion and text polish, and an API freeze before 1.0. See the [release plan](Docs/ROADMAP.md#release-plan-after-021).
+0.3.4 completes the desktop foundation track (`Table`, `TreeView`, menus, command palette, `Splitter`, 100k-row virtualization, CPU tile damage tracking, roving tab index, compositing layers & 2D transforms, full Oklab/layer layout morphing, 3-channel MSDF & spring variable typography, RTL polish, and pointer-draggable dock tabs). Next: 0.4.x brings touch, pen and adaptive tablet input; 0.5.0 adds vector graphics and charts; 0.6.0–0.8.0 cover desktop integration, reliability/DX and the API freeze before 1.0. See the [roadmap](Docs/ROADMAP.md).
 
 ## Contributing
 

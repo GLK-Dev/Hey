@@ -1,6 +1,6 @@
 # Roadmap
 
-Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0, 0.2.1 and 0.3.0 (2026-12-02). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
+Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0, 0.2.1, 0.3.0 (2026-12-02) and 0.3.4 (2026-12-14). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
 
 ## Measured targets (Windows, release, `examples/counter`)
 
@@ -17,7 +17,7 @@ Linux (WSL2 Ubuntu with WSLg, Ryzen 9 5950X, release, `examples/counter`): first
 
 Open measurement gaps: macOS numbers and Linux on real hardware. Measure with the `hey-shell/profiling` feature: the shell logs `first_frame_ms` once.
 
-## Current status (2026-12-06, post-0.3.0 on `main`)
+## Current status (0.3.4, 2026-12-14)
 
 0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. 0.3.0 added Linux high contrast and reduced motion queries, the first-frame marker, CI doc and package gates and the release workflow. On `main` (unreleased), 0.3.1 (desktop widgets and `examples/explorer`), 0.3.2 (virtualization, CPU tile damage tracking and CI perf budgets) and the automated gates of 0.3.3 (roving tab index, `KeyboardUnreachable`, polite live-region status nodes and OS text-scale queries) are implemented; manual OS and screen-reader QA items remain open. See `PLAN_AUDIT_REPORT.md` for the full 2026-12-06 roadmap and architecture audit.
 

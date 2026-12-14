@@ -4,6 +4,8 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-14
+
 ### Fixed
 - The CPU renderer panicked (`min > max` in `clamp`) when a command with a solid interior lay entirely outside its clip rectangle, for example a filled rectangle to the right of a narrow clip. Such a command now draws nothing.
 - `Checkbox`, `Radio` and `Toggle` rows were about 17 px high, below the 24 px pointer target that `Harness::audit` requires. They now measure at least 24×24 logical px.
@@ -17,6 +19,7 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 - Faster cold start with the default renderer choice: a window opens on the CPU renderer and the GPU renderer is built on a background thread, then takes over (first frame about 40 ms instead of about 500 ms on Windows). If the background renderer cannot present to the window, the shell creates a window renderer as before. `HEY_RENDERER=gpu` and `HEY_HDR=1` keep creating the GPU renderer up front.
 
 ### Added
+- Offscreen compositing layers (DrawCmd::PushLayer { opacity, blend } / PopLayer, BlendMode) and 2D affine transforms (DrawCmd::PushTransform / PopTransform, Transform2D) with CPU↔GPU parity, #![forbid(unsafe_code)] across all 14 non-FFI crates, release-mode NaN/±Inf/extreme-dimension sanitization (Framebuffer::try_encode_png), and non-blocking <= 100 ms Linux gdbus/gsettings OS probes.
 - Multi-channel 3-colour Chlumský MSDF glyphs (`GlyphMsdf`, `Fonts::msdf`) on CPU and GPU (`Rgba8Unorm` atlas with `median(r, g, b)` reconstruction), dynamic variable-font instances (`Fonts::varied`), and spring-driven variable typography (`VariableLabel`, `VariableAxis`, `Env::scroll_speed`) bound to hover, press, and scroll speed.
 - Cross-whitespace paragraph shaping and vertical `GPOS` mark positioning (`PlacedGlyph::y_offset`) in `hey-text`, completing Hebrew niqqud/cantillation and Arabic harakat placement.
 - Full layout morphing (`View::morph`, `View::morph_opacity`, `View::morph_from_opacity`) of size, chamfer, perceptual `Oklab` surface colour (`Animatable for hey_core::Oklab`), and isolated group opacity (`DrawCmd::PushLayer` / `PopLayer`).
