@@ -6,7 +6,7 @@
 //! 2. Headless `Rgba16Float` HDR output (`> 1.0` luminance) for `hdr_boost > 1.0`.
 
 use hey_core::{Color, Point, Rect};
-use hey_draw::{Border, DisplayList, DrawCmd, MaterialQuality, OpticalMaterial, UiRenderer, Viewport};
+use hey_draw::{Border, DisplayList, DrawCmd, MaterialQuality, MaterialShape, MeshGradient, OpticalMaterial, UiRenderer, Viewport};
 use hey_render_cpu::CpuRenderer;
 use hey_render_gpu::GpuRenderer;
 
@@ -161,4 +161,132 @@ fn hdr_16float_pipeline_emits_extended_luminance_above_sdr_white() {
     let pixels = gpu_hdr.read_pixels_hdr_f32().expect("HDR f16 readback");
     let peak = pixels.iter().fold(0.0f32, |acc, px| acc.max(px[0]).max(px[1]).max(px[2]));
     assert!(peak > 1.8, "expected HDR highlight > 1.8x SDR white on Rgba16Float, got peak={peak}");
+}
+
+#[test]
+fn parity_material_group_smooth_union_matches_cpu_within_2_lsb() {
+    let (w, h) = (240u32, 160u32);
+    let mut gpu = match GpuRenderer::new_headless(w, h) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("parity_material_group skipped (no GPU adapter: {e})");
+            return;
+        }
+    };
+    let mut cpu_exact = CpuRenderer::new(w, h).with_material_quality(MaterialQuality::Exact);
+    let mut cpu_fast = CpuRenderer::new(w, h).with_material_quality(MaterialQuality::Fast);
+
+    let mut list = DisplayList::new();
+    let palette = [Color::hex(0x131622), Color::hex(0x00D4FF), Color::hex(0xFF3E7F), Color::hex(0xFFB800), Color::hex(0x7038FF)];
+    for i in 0..12 {
+        list.push(DrawCmd::fill(Rect::new(i as f32 * 20.0, 0.0, 20.0, 160.0), palette[i % palette.len()]));
+    }
+    list.push(DrawCmd::Line { a: Point::new(8.0, 136.0), b: Point::new(232.0, 24.0), width: 5.0, color: Color::rgb(255, 255, 255) });
+
+    list.push(DrawCmd::MaterialGroup {
+        shapes: vec![
+            MaterialShape::new(Rect::new(22.0, 44.0, 68.0, 56.0), 12.0),
+            MaterialShape::new(Rect::new(98.0, 38.0, 64.0, 68.0), 14.0),
+            MaterialShape::new(Rect::new(168.0, 52.0, 50.0, 44.0), 10.0),
+        ],
+        smooth_px: 22.0,
+        border: Some(Border { width: 1.5, color: Color::rgba(255, 255, 255, 175) }),
+        material: OpticalMaterial {
+            tint: Color::rgba(24, 30, 44, 118),
+            specular_color: Color::rgba(220, 248, 255, 235),
+            blur_radius: 5.5,
+            refraction_px: 12.0,
+            bezel_width: 22.0,
+            dispersion_px: 2.2,
+            fresnel: 1.05,
+            light_pos: Point::new(102.0, 34.0),
+            light_radius: 140.0,
+            hdr_boost: 1.2,
+            anisotropy: 0.0,
+            opacity: 0.95,
+        },
+    });
+
+    let vp = Viewport { width: w, height: h, scale: 1.0 };
+    gpu.render(&list, vp);
+    cpu_exact.render(&list, vp);
+    cpu_fast.render(&list, vp);
+
+    let gpu_px = gpu.read_pixels();
+    let exact_px = &cpu_exact.fb.data;
+    assert_eq!(gpu_px.len(), exact_px.len());
+
+    let mut max_diff = 0u8;
+    for (&a, &b) in gpu_px.iter().zip(exact_px.iter()) {
+        max_diff = max_diff.max(a.abs_diff(b));
+    }
+    assert!(max_diff <= 2, "GPU vs CPU Exact MaterialGroup smooth-union max channel diff {max_diff} > 2");
+    assert_eq!(cpu_fast.fb.data.len(), exact_px.len());
+}
+
+#[test]
+fn parity_mesh_gradient_oklab_hermite_matches_cpu_within_2_lsb_and_emits_hdr() {
+    let (w, h) = (220u32, 160u32);
+    let mut gpu = match GpuRenderer::new_headless(w, h) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("parity_mesh_gradient skipped (no GPU adapter: {e})");
+            return;
+        }
+    };
+    let mut cpu = CpuRenderer::new(w, h);
+
+    let mesh = MeshGradient::grid(
+        3,
+        3,
+        &[
+            Color::hex(0x0D1326),
+            Color::hex(0x00D2FF),
+            Color::hex(0x1E1B4B),
+            Color::hex(0x7B2CBF),
+            Color::hex(0xFF4D8D),
+            Color::hex(0x06D6A0),
+            Color::hex(0x111827),
+            Color::hex(0xFFB703),
+            Color::hex(0x0F172A),
+        ],
+    )
+    .displace(1, 1, 0.08, -0.06)
+    .with_tangents(1, 1, Point::new(0.45, 0.12), Point::new(-0.10, 0.52))
+    .with_drift(1.15, 0.06);
+
+    let mut list = DisplayList::new();
+    list.push(DrawCmd::fill(Rect::new(0.0, 0.0, w as f32, h as f32), Color::hex(0x090B10)));
+    list.push(DrawCmd::MeshGradient {
+        rect: Rect::new(14.0, 12.0, 192.0, 136.0),
+        chamfer: 14.0,
+        border: Some(Border { width: 1.5, color: Color::rgba(255, 255, 255, 110) }),
+        mesh: mesh.clone(),
+    });
+
+    let vp = Viewport { width: w, height: h, scale: 1.0 };
+    gpu.render(&list, vp);
+    cpu.render(&list, vp);
+
+    let gpu_px = gpu.read_pixels();
+    let cpu_px = &cpu.fb.data;
+    assert_eq!(gpu_px.len(), cpu_px.len());
+
+    let mut max_diff = 0u8;
+    for (&a, &b) in gpu_px.iter().zip(cpu_px.iter()) {
+        max_diff = max_diff.max(a.abs_diff(b));
+    }
+    assert!(max_diff <= 2, "GPU vs CPU MeshGradient Oklab+Hermite max channel diff {max_diff} > 2");
+
+    if let Ok(mut gpu_hdr) = GpuRenderer::new_headless_hdr(96, 96) {
+        let hdr_mesh = MeshGradient::grid(2, 2, &[Color::hex(0xFFFFFF), Color::hex(0x7DF9FF), Color::hex(0xFFB703), Color::hex(0xFFFFFF)])
+            .with_hdr_boost(0, 0, 2.6)
+            .with_hdr_boost(1, 1, 2.6);
+        let mut hdr_list = DisplayList::new();
+        hdr_list.push(DrawCmd::MeshGradient { rect: Rect::new(8.0, 8.0, 80.0, 80.0), chamfer: 8.0, border: None, mesh: hdr_mesh });
+        gpu_hdr.render(&hdr_list, Viewport { width: 96, height: 96, scale: 1.0 });
+        let hdr_px = gpu_hdr.read_pixels_hdr_f32().expect("HDR mesh readback");
+        let peak = hdr_px.iter().fold(0.0f32, |acc, px| acc.max(px[0]).max(px[1]).max(px[2]));
+        assert!(peak > 1.8, "expected HDR MeshGradient peak > 1.8 on Rgba16Float, got {peak}");
+    }
 }

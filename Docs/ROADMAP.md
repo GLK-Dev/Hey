@@ -1,6 +1,6 @@
 # Roadmap
 
-Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0, 0.2.1, 0.3.0 (2026-12-02) and 0.3.4 (2026-12-14). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
+Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0, 0.2.1, 0.3.0 (2026-12-02), 0.3.4 (2026-12-14) and 0.3.5 (2026-12-15). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
 
 ## Measured targets (Windows, release, `examples/counter`)
 
@@ -17,7 +17,7 @@ Linux (WSL2 Ubuntu with WSLg, Ryzen 9 5950X, release, `examples/counter`): first
 
 Open measurement gaps: macOS numbers and Linux on real hardware. Measure with the `hey-shell/profiling` feature: the shell logs `first_frame_ms` once.
 
-## Current status (0.3.4, 2026-12-14)
+## Current status (0.3.5, 2026-12-15)
 
 0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. 0.3.0 added Linux high contrast and reduced motion queries, the first-frame marker, CI doc and package gates and the release workflow. 0.3.4 shipped the desktop widget suite (`0.3.1`), 100k-row virtualization and CPU 64 px tile damage tracking (`0.3.2`), roving tab index and live-region status nodes (`0.3.3`), `#![forbid(unsafe_code)]`, geometry sanitization, `PushLayer` / `PushTransform`, full Oklab/layer layout morphing, 3-channel MSDF & spring variable typography, RTL polish, and pointer-draggable dock tabs (`0.3.4`); manual OS and screen-reader QA items remain open. Releases `0.3.5`–`0.3.9` form an additive innovation bridge (fluid optical fusion, mesh gradients, container queries, scroll-driven timelines, vector state-machine icons, procedural audio synth, `View::memo`, `NodeGraph`, streaming `A2UI` and Live DevTools Studio) leading into the `0.4.0` touch and pen input model.
 
@@ -186,9 +186,9 @@ All releases in `0.3.5`–`0.3.9` are strictly additive (`0.3.x` SemVer-compatib
 
 Goal: elevate `hey-draw` and `hey-materials` beyond isolated glass rectangles into physically merging SDF clusters, procedural 2D OKLCH colour fields, and shared spatial illumination on both CPU and GPU.
 
-- [ ] SDF Smooth-Union Liquid-Glass Clusters (`GlassCluster` / `DrawCmd::MaterialGroup` in `hey-draw`, `hey-materials`, `hey-render-cpu` and `hey-render-gpu`): evaluate polynomial smooth-minimum union (`smin(d1, d2, k)`) across grouped chamfered/rounded optical surfaces so approaching pills, floating action buttons, dock badges and split toolbars physically stretch, bridge their Fresnel rims and refraction normals like droplets of liquid glass, and separate under spring physics.
-- [ ] Perceptual 2D `MeshGradient` (`DrawCmd::MeshGradient`): `N × M` Hermite/bicubic control lattice (`Point` + tangent handles + `Oklch` / `HdrColor`) interpolated in perceptual `Oklab` without grey dead-zones or raster textures, tile-cached on `CpuRenderer` and evaluated analytically in WGSL on `GpuRenderer`, with optional `Env::clock_ms()` organic phase drift (frozen automatically under `prefers-reduced-motion`).
-- [ ] Shared pointer-proximity spatial light field (`LightRig` in `Env` and `hey-materials`): neighbouring `GlassPanel`, `BrushedMetal` and `ChamferedCrystal` surfaces share a unified virtual cursor light source so specular edge highlights illuminate adjacent borders before pointer entry, disabled automatically in reduced-motion or low-power mode.
+- [x] SDF Smooth-Union Liquid-Glass Clusters (`GlassCluster` / `DrawCmd::MaterialGroup` in `hey-draw`, `hey-materials`, `hey-render-cpu` and `hey-render-gpu`): evaluate polynomial smooth-minimum union (`smin(d1, d2, k)`) across grouped chamfered/rounded optical surfaces so approaching pills, floating action buttons, dock badges and split toolbars physically stretch, bridge their Fresnel rims and refraction normals like droplets of liquid glass, and separate under spring physics.
+- [x] Perceptual 2D `MeshGradient` (`DrawCmd::MeshGradient`): `N × M` Hermite/bicubic control lattice (`Point` + tangent handles + `Oklch` / `HdrColor`) interpolated in perceptual `Oklab` without grey dead-zones or raster textures, tile-cached on `CpuRenderer` and evaluated analytically in WGSL on `GpuRenderer`, with optional `Env::clock_ms()` organic phase drift (frozen automatically under `prefers-reduced-motion`).
+- [x] Shared pointer-proximity spatial light field (`LightRig` in `Env` and `hey-materials`): neighbouring `GlassPanel`, `BrushedMetal` and `ChamferedCrystal` surfaces share a unified virtual cursor light source so specular edge highlights illuminate adjacent borders before pointer entry, disabled automatically in reduced-motion or low-power mode.
 
 Acceptance: CPU↔GPU parity tests pass for `GlassCluster` smooth-union merging and 2D `MeshGradient` interpolation; `examples/gallery` showcases interactive merging glass pills, a live OKLCH mesh backdrop, and shared border illumination.
 

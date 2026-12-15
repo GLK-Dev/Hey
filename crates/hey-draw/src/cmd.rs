@@ -133,6 +133,339 @@ impl OpticalMaterial {
     }
 }
 
+/// One chamfered SDF lobe inside a [`DrawCmd::MaterialGroup`] (`GlassCluster`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialShape {
+    /// Bounding rectangle in physical pixels.
+    pub rect: Rect,
+    /// 45° corner chamfer size on top-left and bottom-right corners in physical pixels.
+    pub chamfer: f32,
+}
+
+impl MaterialShape {
+    /// Creates an SDF material lobe from `rect` and `chamfer`.
+    pub const fn new(rect: Rect, chamfer: f32) -> Self {
+        Self { rect, chamfer }
+    }
+
+    /// Exact Euclidean outward signed distance at `(px, py)` (`< 0.0` inside, `0.0` on edge, `> 0.0` outside).
+    pub fn signed_distance(&self, px: f32, py: f32) -> f32 {
+        let r = self.rect;
+        let hx = (r.w * 0.5).max(0.0);
+        let hy = (r.h * 0.5).max(0.0);
+        let cx = r.x + hx;
+        let cy = r.y + hy;
+        let qx = (px - cx).abs() - hx;
+        let qy = (py - cy).abs() - hy;
+        let ox = qx.max(0.0);
+        let oy = qy.max(0.0);
+        let d_box = (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0);
+        let c = self.chamfer.max(0.0);
+        if c > 0.0 {
+            let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
+            let d_tl = ((r.x + r.y + c) - (px + py)) * inv_sqrt2;
+            let d_br = ((px + py) - (r.right() + r.bottom() - c)) * inv_sqrt2;
+            d_box.max(d_tl).max(d_br)
+        } else {
+            d_box
+        }
+    }
+
+    /// Polynomial quadratic smooth-minimum (`smin`) blending two SDF values within radius `k`.
+    #[inline]
+    pub fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
+        if k <= 1e-4 {
+            a.min(b)
+        } else {
+            let h = (k - (a - b).abs()).max(0.0) / k;
+            a.min(b) - h * h * k * 0.25
+        }
+    }
+
+    /// Combined inward signed distance (`> 0.0` inside, `< 0.0` outside) across `shapes` fused with `smooth_px`.
+    pub fn group_inward(shapes: &[Self], smooth_px: f32, px: f32, py: f32) -> f32 {
+        let Some((first, rest)) = shapes.split_first() else {
+            return -1e6;
+        };
+        let k = smooth_px.max(0.0);
+        let mut d = first.signed_distance(px, py);
+        for s in rest {
+            d = Self::smooth_min(d, s.signed_distance(px, py), k);
+        }
+        -d
+    }
+
+    /// Tight bounding rectangle enclosing all `shapes` plus the maximum smooth-union meniscus bulge and `extra` margin.
+    pub fn group_bounds(shapes: &[Self], smooth_px: f32, extra: f32) -> Option<Rect> {
+        let mut iter = shapes.iter().filter(|s| s.rect.w > 0.0 && s.rect.h > 0.0);
+        let first = iter.next()?.rect;
+        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.right(), first.bottom());
+        for s in iter {
+            x0 = x0.min(s.rect.x);
+            y0 = y0.min(s.rect.y);
+            x1 = x1.max(s.rect.right());
+            y1 = y1.max(s.rect.bottom());
+        }
+        let pad = smooth_px.max(0.0) * 0.5 + extra.max(0.0);
+        Some(Rect::new(x0 - pad, y0 - pad, (x1 - x0 + 2.0 * pad).max(0.0), (y1 - y0 + 2.0 * pad).max(0.0)))
+    }
+}
+
+/// One vertex of a 2D [`MeshGradient`] lattice (`cols × rows`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshPoint {
+    /// Normalized `[0.0..=1.0, 0.0..=1.0]` position of this colour node inside the mesh rectangle.
+    pub uv: Point,
+    /// Horizontal Hermite partial derivative `(du_x, du_y)` in normalized UV units.
+    pub tangent_u: Point,
+    /// Vertical Hermite partial derivative `(dv_x, dv_y)` in normalized UV units.
+    pub tangent_v: Point,
+    /// Node colour (interpolated in perceptual `Oklab` space).
+    pub color: Color,
+    /// Extended HDR luminance multiplier at this node (`1.0` = SDR, `> 1.0` = HDR peak glow).
+    pub hdr_boost: f32,
+}
+
+impl MeshPoint {
+    /// Regular grid vertex at `(u, v)` with default orthogonal Hermite tangents `(du, 0)` and `(0, dv)`.
+    pub const fn regular(u: f32, v: f32, du: f32, dv: f32, color: Color) -> Self {
+        Self { uv: Point::new(u, v), tangent_u: Point::new(du, 0.0), tangent_v: Point::new(0.0, dv), color, hdr_boost: 1.0 }
+    }
+}
+
+/// Procedural 2D perceptual colour mesh (`cols × rows` control lattice, `cols >= 2`, `rows >= 2`).
+///
+/// Evaluates a `C1`-continuous Hermite domain warp combined with bicubic Catmull-Rom `Oklab`
+/// colour interpolation so contrasting hues blend vibrantly without grey dead-zones or Mach bands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshGradient {
+    /// Lattice column count (`>= 2`).
+    pub cols: u32,
+    /// Lattice row count (`>= 2`).
+    pub rows: u32,
+    /// Row-major `cols * rows` control vertices.
+    pub points: Vec<MeshPoint>,
+    /// Organic drift phase in radians (`0.0` = static).
+    pub phase: f32,
+    /// Organic interior UV drift amplitude in `[0.0..=0.25]` (`0.0` = static).
+    pub drift: f32,
+}
+
+impl MeshGradient {
+    /// Builds a regular `cols × rows` (`>= 2 × 2`) mesh from row-major `colors` (repeating the last
+    /// colour or `Color::rgb(0, 0, 0)` if fewer than `cols * rows` colours are supplied).
+    pub fn grid(cols: u32, rows: u32, colors: &[Color]) -> Self {
+        let cols = cols.max(2);
+        let rows = rows.max(2);
+        let du = 1.0 / (cols - 1) as f32;
+        let dv = 1.0 / (rows - 1) as f32;
+        let fallback = colors.last().copied().unwrap_or(Color::rgb(0, 0, 0));
+        let mut points = Vec::with_capacity((cols * rows) as usize);
+        for r in 0..rows {
+            let v = r as f32 * dv;
+            for c in 0..cols {
+                let u = c as f32 * du;
+                let idx = (r * cols + c) as usize;
+                let col = colors.get(idx).copied().unwrap_or(fallback);
+                points.push(MeshPoint::regular(u, v, du, dv, col));
+            }
+        }
+        Self { cols, rows, points, phase: 0.0, drift: 0.0 }
+    }
+
+    /// Sets organic animation `phase` (radians) and interior `drift` amplitude (`0.0..=0.25`).
+    pub fn with_drift(mut self, phase: f32, drift: f32) -> Self {
+        self.phase = if phase.is_finite() { phase } else { 0.0 };
+        self.drift = if drift.is_finite() { drift.clamp(0.0, 0.25) } else { 0.0 };
+        self
+    }
+
+    /// Displaces vertex `(col, row)` by `(du, dv)` in normalized UV coordinates.
+    pub fn displace(mut self, col: u32, row: u32, du: f32, dv: f32) -> Self {
+        if col < self.cols && row < self.rows {
+            let idx = (row * self.cols + col) as usize;
+            if let Some(p) = self.points.get_mut(idx) {
+                p.uv = Point::new((p.uv.x + du).clamp(-0.5, 1.5), (p.uv.y + dv).clamp(-0.5, 1.5));
+            }
+        }
+        self
+    }
+
+    /// Overrides the Hermite tangents of vertex `(col, row)`.
+    pub fn with_tangents(mut self, col: u32, row: u32, tangent_u: Point, tangent_v: Point) -> Self {
+        if col < self.cols && row < self.rows {
+            let idx = (row * self.cols + col) as usize;
+            if let Some(p) = self.points.get_mut(idx) {
+                p.tangent_u = tangent_u;
+                p.tangent_v = tangent_v;
+            }
+        }
+        self
+    }
+
+    /// Sets the HDR boost multiplier on vertex `(col, row)`.
+    pub fn with_hdr_boost(mut self, col: u32, row: u32, boost: f32) -> Self {
+        if col < self.cols && row < self.rows && boost.is_finite() {
+            let idx = (row * self.cols + col) as usize;
+            if let Some(p) = self.points.get_mut(idx) {
+                p.hdr_boost = boost.max(0.0);
+            }
+        }
+        self
+    }
+
+    /// `true` when dimensions match `points.len()` and all coordinates/factors are finite.
+    pub fn is_valid(&self) -> bool {
+        if self.cols < 2 || self.rows < 2 || !self.phase.is_finite() || !self.drift.is_finite() {
+            return false;
+        }
+        let Some(expected) = (self.cols as usize).checked_mul(self.rows as usize) else {
+            return false;
+        };
+        self.points.len() == expected
+            && self.points.iter().all(|p| {
+                p.uv.x.is_finite()
+                    && p.uv.y.is_finite()
+                    && p.tangent_u.x.is_finite()
+                    && p.tangent_u.y.is_finite()
+                    && p.tangent_v.x.is_finite()
+                    && p.tangent_v.y.is_finite()
+                    && p.hdr_boost.is_finite()
+            })
+    }
+
+    /// Smoothly interpolates two compatible meshes (`cols × rows`) in perceptual OKLCH space.
+    pub fn lerp(&self, other: &Self, t: f32) -> Self {
+        if self.cols != other.cols || self.rows != other.rows || self.points.len() != other.points.len() {
+            return other.clone();
+        }
+        let t = t.clamp(0.0, 1.0);
+        let f = |a: f32, b: f32| a + (b - a) * t;
+        let pt = |a: Point, b: Point| Point::new(f(a.x, b.x), f(a.y, b.y));
+        let points = self
+            .points
+            .iter()
+            .zip(&other.points)
+            .map(|(a, b)| MeshPoint {
+                uv: pt(a.uv, b.uv),
+                tangent_u: pt(a.tangent_u, b.tangent_u),
+                tangent_v: pt(a.tangent_v, b.tangent_v),
+                color: a.color.lerp_oklch(b.color, t),
+                hdr_boost: f(a.hdr_boost, b.hdr_boost),
+            })
+            .collect();
+        Self { cols: other.cols, rows: other.rows, points, phase: f(self.phase, other.phase), drift: f(self.drift, other.drift) }
+    }
+
+    /// Effective vertex UV after applying organic interior phase drift (edges stay pinned).
+    #[inline]
+    pub fn effective_uv(&self, col: u32, row: u32) -> Point {
+        let p = self.points[(row * self.cols + col) as usize];
+        let drift = self.drift.clamp(0.0, 0.25);
+        if drift > 0.0 && col > 0 && col + 1 < self.cols && row > 0 && row + 1 < self.rows {
+            let seed = col as f32 * 1.73 + row as f32 * 2.41;
+            let ox = (self.phase + seed).sin() * drift;
+            let oy = (self.phase * 0.83 + seed * 1.37).cos() * drift;
+            Point::new(p.uv.x + ox, p.uv.y + oy)
+        } else {
+            p.uv
+        }
+    }
+
+    /// Evaluates the Hermite-warped perceptual `Oklab` + `(alpha, hdr_boost)` at normalized `(u, v) in [0, 1]^2`
+    /// using precomputed `[L, a, b, alpha, hdr_boost]` per vertex (shared verbatim with `mesh.wgsl`).
+    pub fn sample_from_oklab_nodes(&self, nodes: &[[f32; 5]], u: f32, v: f32) -> [f32; 5] {
+        let u = u.clamp(0.0, 1.0);
+        let v = v.clamp(0.0, 1.0);
+        let (cols, rows) = (self.cols, self.rows);
+        let du_reg = 1.0 / (cols - 1) as f32;
+        let dv_reg = 1.0 / (rows - 1) as f32;
+
+        let gx = u * (cols - 1) as f32;
+        let gy = v * (rows - 1) as f32;
+        let ci = (gx.floor() as u32).min(cols - 2);
+        let ri = (gy.floor() as u32).min(rows - 2);
+        let s = (gx - ci as f32).clamp(0.0, 1.0);
+        let t = (gy - ri as f32).clamp(0.0, 1.0);
+
+        let delta = |c: u32, r: u32| -> (Point, Point, Point) {
+            let p = self.points[(r * cols + c) as usize];
+            let eff = self.effective_uv(c, r);
+            let reg = Point::new(c as f32 * du_reg, r as f32 * dv_reg);
+            (
+                Point::new(reg.x - eff.x, reg.y - eff.y),
+                Point::new(du_reg - p.tangent_u.x, -p.tangent_u.y),
+                Point::new(-p.tangent_v.x, dv_reg - p.tangent_v.y),
+            )
+        };
+        let (d00, tu00, tv00) = delta(ci, ri);
+        let (d10, tu10, tv10) = delta(ci + 1, ri);
+        let (d01, tu01, tv01) = delta(ci, ri + 1);
+        let (d11, tu11, tv11) = delta(ci + 1, ri + 1);
+
+        let s2 = s * s;
+        let s3 = s2 * s;
+        let h0s = 1.0 - 3.0 * s2 + 2.0 * s3;
+        let h1s = 3.0 * s2 - 2.0 * s3;
+        let t0s = s - 2.0 * s2 + s3;
+        let t1s = s3 - s2;
+
+        let top_x = h0s * d00.x + h1s * d10.x + t0s * tu00.x + t1s * tu10.x;
+        let top_y = h0s * d00.y + h1s * d10.y + t0s * tu00.y + t1s * tu10.y;
+        let bot_x = h0s * d01.x + h1s * d11.x + t0s * tu01.x + t1s * tu11.x;
+        let bot_y = h0s * d01.y + h1s * d11.y + t0s * tu01.y + t1s * tu11.y;
+
+        let tv_top_x = tv00.x + (tv10.x - tv00.x) * s;
+        let tv_top_y = tv00.y + (tv10.y - tv00.y) * s;
+        let tv_bot_x = tv01.x + (tv11.x - tv01.x) * s;
+        let tv_bot_y = tv01.y + (tv11.y - tv01.y) * s;
+
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let h0t = 1.0 - 3.0 * t2 + 2.0 * t3;
+        let h1t = 3.0 * t2 - 2.0 * t3;
+        let t0t = t - 2.0 * t2 + t3;
+        let t1t = t3 - t2;
+
+        let uw = (u + h0t * top_x + h1t * bot_x + t0t * tv_top_x + t1t * tv_bot_x).clamp(0.0, 1.0);
+        let vw = (v + h0t * top_y + h1t * bot_y + t0t * tv_top_y + t1t * tv_bot_y).clamp(0.0, 1.0);
+
+        let wx = uw * (cols - 1) as f32;
+        let wy = vw * (rows - 1) as f32;
+        let cx_i = (wx.floor() as i32).clamp(0, cols as i32 - 2);
+        let ry_i = (wy.floor() as i32).clamp(0, rows as i32 - 2);
+        let fx = (wx - cx_i as f32).clamp(0.0, 1.0);
+        let fy = (wy - ry_i as f32).clamp(0.0, 1.0);
+
+        let cr_weights = |f: f32| -> [f32; 4] {
+            let f2 = f * f;
+            let f3 = f2 * f;
+            [0.5 * (-f + 2.0 * f2 - f3), 0.5 * (2.0 - 5.0 * f2 + 3.0 * f3), 0.5 * (f + 4.0 * f2 - 3.0 * f3), 0.5 * (-f2 + f3)]
+        };
+        let wx4 = cr_weights(fx);
+        let wy4 = cr_weights(fy);
+
+        let mut acc = [0.0f32; 5];
+        for (jj, &wy_w) in wy4.iter().enumerate() {
+            let rr = (ry_i + jj as i32 - 1).clamp(0, rows as i32 - 1) as usize;
+            let mut row_acc = [0.0f32; 5];
+            for (ii, &wx_w) in wx4.iter().enumerate() {
+                let cc = (cx_i + ii as i32 - 1).clamp(0, cols as i32 - 1) as usize;
+                let n = &nodes[rr * cols as usize + cc];
+                for k in 0..5 {
+                    row_acc[k] += wx_w * n[k];
+                }
+            }
+            for k in 0..5 {
+                acc[k] += wy_w * row_acc[k];
+            }
+        }
+        acc[0] = acc[0].clamp(0.0, 1.0);
+        acc[3] = acc[3].clamp(0.0, 1.0);
+        acc[4] = acc[4].max(0.0);
+        acc
+    }
+}
 /// Compositing mode applied when [`DrawCmd::PopLayer`] merges an offscreen layer into its backdrop.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -309,6 +642,29 @@ pub enum DrawCmd {
         /// Optical shader parameters.
         material: OpticalMaterial,
     },
+    /// Grouped optical SDF surfaces fused via polynomial smooth-minimum union (`smin`),
+    /// stretching and bridging refraction normals, Fresnel rims, and borders like liquid droplets.
+    MaterialGroup {
+        /// Member SDF shapes fused into one continuous optical field.
+        shapes: Vec<MaterialShape>,
+        /// Smooth-union blend radius `k` in physical pixels (`0.0` = hard union).
+        smooth_px: f32,
+        /// Optional crisp border along the fused `0`-isosurface meniscus contour.
+        border: Option<Border>,
+        /// Shared optical shader parameters across the fused surface.
+        material: OpticalMaterial,
+    },
+    /// Perceptual 2D `Oklab` Hermite/bicubic mesh gradient clipped to a chamfered rectangle.
+    MeshGradient {
+        /// Bounding rectangle in physical pixels.
+        rect: Rect,
+        /// 45° corner chamfer size in physical pixels.
+        chamfer: f32,
+        /// Optional crisp centered border over the mesh surface.
+        border: Option<Border>,
+        /// Control lattice and organic drift parameters.
+        mesh: MeshGradient,
+    },
     /// Anti-aliased capsule line segment.
     Line {
         /// Start point.
@@ -378,6 +734,24 @@ impl DrawCmd {
                     && material.hdr_boost.is_finite()
                     && material.anisotropy.is_finite()
                     && material.opacity.is_finite()
+            }
+            DrawCmd::MaterialGroup { shapes, smooth_px, border, material } => {
+                shapes.iter().all(|s| fin_rect(s.rect) && s.chamfer.is_finite())
+                    && smooth_px.is_finite()
+                    && border.is_none_or(|b| b.width.is_finite())
+                    && material.blur_radius.is_finite()
+                    && material.refraction_px.is_finite()
+                    && material.bezel_width.is_finite()
+                    && material.dispersion_px.is_finite()
+                    && material.fresnel.is_finite()
+                    && fin_pt(material.light_pos)
+                    && material.light_radius.is_finite()
+                    && material.hdr_boost.is_finite()
+                    && material.anisotropy.is_finite()
+                    && material.opacity.is_finite()
+            }
+            DrawCmd::MeshGradient { rect, chamfer, border, mesh } => {
+                fin_rect(*rect) && chamfer.is_finite() && border.is_none_or(|b| b.width.is_finite()) && mesh.is_valid()
             }
             DrawCmd::Line { a, b, width, .. } => fin_pt(*a) && fin_pt(*b) && width.is_finite(),
             DrawCmd::Text(run) => run.size_px.is_finite() && run.glyphs.iter().all(|g| g.x.is_finite() && g.y.is_finite()),

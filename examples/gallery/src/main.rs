@@ -6,7 +6,7 @@
 use hey_core::{Callback, Color, Insets, Point, Rect, Size};
 use hey_draw::{BlendMode, Border, DisplayList, DrawCmd, Transform2D};
 use hey_layout::{Axis, Direction, Style};
-use hey_materials::{GlassPanel, MaterialPreset};
+use hey_materials::{GlassCluster, GlassLobe, GlassPanel, MaterialPreset, MeshBackdrop, MeshGradient};
 use hey_shell::{App, Command};
 use hey_style::{Variant, WidgetState};
 use hey_widgets::{
@@ -51,6 +51,7 @@ enum Msg {
     Number(f64),
     Date(Date),
     ToggleMorph,
+    ToggleDroplets,
     RtlCheck(bool),
     RtlSlide(f32),
     Dock(DockEvent),
@@ -75,6 +76,7 @@ struct Model {
     number: f64,
     date: Date,
     morph_expanded: bool,
+    droplets_merged: bool,
     rtl_check: bool,
     rtl_slider: f32,
     dock: Dock,
@@ -102,6 +104,7 @@ fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
         Msg::Number(v) => m.number = v,
         Msg::Date(d) => m.date = d,
         Msg::ToggleMorph => m.morph_expanded = !m.morph_expanded,
+        Msg::ToggleDroplets => m.droplets_merged = !m.droplets_merged,
         Msg::RtlCheck(v) => m.rtl_check = v,
         Msg::RtlSlide(v) => m.rtl_slider = v,
         Msg::Dock(ev) => {
@@ -399,7 +402,85 @@ fn page(m: &Model) -> Vec<View<Msg>> {
             DatePicker::new(m.date).label("Date").view("date", Callback::new(Msg::Date)),
             label("values", format!("Amount: {}, date: {}", m.number, m.date)),
         ],
-        7 => vec![
+        7 => optics_page(m),
+        8 => motion_page(m),
+        _ => dock_and_rtl_page(m),
+    }
+}
+
+fn optics_page(m: &Model) -> Vec<View<Msg>> {
+    let backdrop = MeshBackdrop::new(
+        MeshGradient::grid(
+            3,
+            3,
+            &[
+                Color::hex(0x0D1224),
+                Color::hex(0x00B4D8),
+                Color::hex(0x1B1438),
+                Color::hex(0x5A189A),
+                Color::hex(0xFF4D8D),
+                Color::hex(0x06D6A0),
+                Color::hex(0x0F172A),
+                Color::hex(0xFFB703),
+                Color::hex(0x131A2E),
+            ],
+        )
+        .displace(1, 1, 0.06, -0.05),
+    )
+    .chamfer(14.0)
+    .animate(0.65, 0.065);
+
+    let pill_gap = if m.droplets_merged { 2.0 } else { 44.0 };
+    let action_label = if m.droplets_merged { "Split Droplets" } else { "Fuse Droplets" };
+    let state_text = if m.droplets_merged {
+        "Smooth-union fused capsule (shared LightRig border glow)"
+    } else {
+        "Separated liquid-glass droplets (click Fuse or move cursor near borders)"
+    };
+
+    vec![backdrop.view(
+        "optics-mesh-stage",
+        Style::column().padding(Insets::all(18.0)).gap(14.0),
+        vec![
+            View::container(
+                "cluster-controls",
+                Style::row().gap(12.0),
+                vec![
+                    View::leaf("fuse-btn", m.droplets_merged, move |ui, p| {
+                        Button::add(ui, p, action_label, Variant::Primary, Callback::new(|_| Msg::ToggleDroplets))
+                    }),
+                    label("cluster-hint", state_text.into()),
+                ],
+            ),
+            GlassCluster::view(
+                "liquid-cluster",
+                Style::row().gap(pill_gap).padding(Insets::all(6.0)),
+                MaterialPreset::LiquidGlass,
+                26.0,
+                vec![
+                    GlassLobe::view(
+                        "lobe-alpha",
+                        Style::row().padding(Insets::symmetric(16.0, 10.0)),
+                        Some(10.0),
+                        vec![label("lobe-a-txt", "Alpha Lens".into())],
+                    )
+                    .morph(),
+                    GlassLobe::view(
+                        "lobe-prism",
+                        Style::row().padding(Insets::symmetric(16.0, 10.0)),
+                        Some(10.0),
+                        vec![label("lobe-b-txt", "Prism Meniscus".into())],
+                    )
+                    .morph(),
+                    GlassLobe::view(
+                        "lobe-hdr",
+                        Style::row().padding(Insets::symmetric(16.0, 10.0)),
+                        Some(10.0),
+                        vec![label("lobe-c-txt", "OKLCH Droplet".into())],
+                    )
+                    .morph(),
+                ],
+            ),
             View::container(
                 "optics-row-1",
                 Style::row().gap(12.0),
@@ -429,7 +510,7 @@ fn page(m: &Model) -> Vec<View<Msg>> {
                         "metal-card",
                         Style::column().padding(Insets::all(14.0)).gap(6.0),
                         MaterialPreset::BrushedMetal,
-                        vec![label("bm-title", "Brushed Metal".into()), label("bm-desc", "Anisotropic grain + directional bevel".into())],
+                        vec![label("bm-title", "Brushed Metal".into()), label("bm-desc", "Anisotropic grain + shared LightRig".into())],
                     ),
                     GlassPanel::view(
                         "neon-card",
@@ -440,9 +521,7 @@ fn page(m: &Model) -> Vec<View<Msg>> {
                 ],
             ),
         ],
-        8 => motion_page(m),
-        _ => dock_and_rtl_page(m),
-    }
+    )]
 }
 
 fn view(m: &Model) -> Vec<View<Msg>> {
@@ -481,6 +560,7 @@ fn main() {
         number: 12.5,
         date: Date::new(2026, 12, 3).unwrap_or(Date::from_days_since_epoch(0)),
         morph_expanded: false,
+        droplets_merged: false,
         rtl_check: true,
         rtl_slider: 35.0,
         dock: Dock::new(DockNode::split(Axis::Row, 0.52, DockNode::group([1, 2]), DockNode::group([3]))),

@@ -44,7 +44,7 @@ pub use splitter::Splitter;
 pub use table::{Column, SortOrder, Table, TableEvent, TableRow};
 pub use textarea::TextArea;
 pub use tree::{TreeEvent, TreeItem, TreeView};
-pub use ui::{Env, FrameStats, OverlayId, OverlayKind, Overlays, Roving, Ui, Widget};
+pub use ui::{Env, FrameStats, LightRig, OverlayId, OverlayKind, Overlays, Roving, Ui, Widget};
 pub use variable_text::{VariableAxis, VariableLabel};
 pub use view::View;
 pub use widgets::{Button, Icon, Label, Panel, PanelKind, Tabs, TextInput};

@@ -93,6 +93,37 @@ impl DisplayList {
         self.cmds.clear();
     }
 
+    /// Reads and zeroes a temporary [`DrawCmd::Rect`] lobe marker at `idx` (after any layout morph
+    /// spring has transformed it), returning its live [`crate::MaterialShape`].
+    pub fn take_lobe_marker(&mut self, idx: usize) -> Option<crate::MaterialShape> {
+        let Some(DrawCmd::Rect { rect, chamfer, fill, border, shadow }) = self.cmds.get_mut(idx) else {
+            return None;
+        };
+        let shape = crate::MaterialShape::new(*rect, *chamfer);
+        *rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+        *chamfer = 0.0;
+        *fill = hey_core::Color::TRANSPARENT;
+        *border = None;
+        *shadow = None;
+        Some(shape)
+    }
+
+    /// Updates the lobe `shapes` (and optional `border_override`) of an existing
+    /// [`DrawCmd::MaterialGroup`] at `idx`.
+    pub fn set_material_group_shapes(
+        &mut self,
+        idx: usize,
+        new_shapes: Vec<crate::MaterialShape>,
+        border_override: Option<Option<crate::Border>>,
+    ) {
+        if let Some(DrawCmd::MaterialGroup { shapes, border, .. }) = self.cmds.get_mut(idx) {
+            *shapes = new_shapes;
+            if let Some(b) = border_override {
+                *border = b;
+            }
+        }
+    }
+
     /// Moves every command by `(dx, dy)`: places a list drawn in local coordinates at its origin.
     pub fn translate(&mut self, dx: f32, dy: f32) {
         self.translate_from(0, dx, dy);
@@ -115,6 +146,17 @@ impl DisplayList {
                     if material.light_radius > 0.0 {
                         pt(&mut material.light_pos);
                     }
+                }
+                DrawCmd::MaterialGroup { shapes, material, .. } => {
+                    for s in shapes {
+                        s.rect = s.rect.translate(dx, dy);
+                    }
+                    if material.light_radius > 0.0 {
+                        pt(&mut material.light_pos);
+                    }
+                }
+                DrawCmd::MeshGradient { rect: r, .. } => {
+                    *r = r.translate(dx, dy);
                 }
                 DrawCmd::Line { a, b, .. } => {
                     pt(a);
@@ -196,6 +238,36 @@ impl DisplayList {
                         material.light_pos = map_pt(material.light_pos);
                     }
                 }
+                DrawCmd::MaterialGroup { shapes, smooth_px, material, .. } => {
+                    let scale_min = sx.min(sy);
+                    for s in shapes {
+                        s.rect = map_rect(s.rect);
+                        s.chamfer *= scale_min;
+                    }
+                    *smooth_px *= scale_min;
+                    if let Some(col) = color_override {
+                        if !root_painted {
+                            root_painted = true;
+                            material.tint = col;
+                        }
+                    }
+                    if material.light_radius > 0.0 {
+                        material.light_pos = map_pt(material.light_pos);
+                    }
+                }
+                DrawCmd::MeshGradient { rect: r, chamfer, .. } => {
+                    let is_root =
+                        !root_painted && (*r == layout_rect || (r.x - layout_rect.x).abs() <= 1.0 && (r.w - layout_rect.w).abs() <= 2.0);
+                    *r = map_rect(*r);
+                    if is_root {
+                        root_painted = true;
+                        if let Some(ch) = chamfer_override {
+                            *chamfer = ch.max(0.0);
+                        }
+                    } else {
+                        *chamfer *= sx.min(sy);
+                    }
+                }
                 DrawCmd::Image { rect: r, .. } | DrawCmd::ClipPush(r) => *r = map_rect(*r),
                 DrawCmd::Line { a, b, .. } => {
                     *a = map_pt(*a);
@@ -218,6 +290,10 @@ impl DisplayList {
         self.cmds.get(start..)?.iter().find_map(|c| match c {
             DrawCmd::Rect { chamfer, fill, .. } => Some((*chamfer, *fill)),
             DrawCmd::Material { chamfer, material, .. } => Some((*chamfer, material.tint)),
+            DrawCmd::MaterialGroup { shapes, material, .. } => Some((shapes.first().map_or(0.0, |s| s.chamfer), material.tint)),
+            DrawCmd::MeshGradient { chamfer, mesh, .. } => {
+                Some((*chamfer, mesh.points.first().map_or(hey_core::Color::rgb(0, 0, 0), |p| p.color)))
+            }
             _ => None,
         })
     }
@@ -271,6 +347,29 @@ impl DisplayList {
                     material.light_pos = hey_core::Point::new(material.light_pos.x * s, material.light_pos.y * s);
                     material.light_radius *= s;
                 }
+                DrawCmd::MaterialGroup { shapes, smooth_px, border, material } => {
+                    for sh in shapes {
+                        rect(&mut sh.rect);
+                        sh.chamfer *= s;
+                    }
+                    *smooth_px *= s;
+                    if let Some(b) = border {
+                        b.width *= s;
+                    }
+                    material.blur_radius *= s;
+                    material.refraction_px *= s;
+                    material.bezel_width *= s;
+                    material.dispersion_px *= s;
+                    material.light_pos = hey_core::Point::new(material.light_pos.x * s, material.light_pos.y * s);
+                    material.light_radius *= s;
+                }
+                DrawCmd::MeshGradient { rect: r, chamfer, border, .. } => {
+                    rect(r);
+                    *chamfer *= s;
+                    if let Some(b) = border {
+                        b.width *= s;
+                    }
+                }
                 DrawCmd::Image { rect: r, .. } | DrawCmd::ClipPush(r) => rect(r),
                 DrawCmd::PushTransform(xf) => {
                     xf.tx *= s;
@@ -290,6 +389,10 @@ impl DisplayList {
                 (DrawCmd::Rect { .. }, DrawCmd::Rect { .. })
                 | (DrawCmd::Material { .. }, DrawCmd::Material { .. })
                 | (DrawCmd::Line { .. }, DrawCmd::Line { .. }) => true,
+                (DrawCmd::MaterialGroup { shapes: s0, .. }, DrawCmd::MaterialGroup { shapes: s1, .. }) => s0.len() == s1.len(),
+                (DrawCmd::MeshGradient { mesh: m0, .. }, DrawCmd::MeshGradient { mesh: m1, .. }) => {
+                    m0.cols == m1.cols && m0.rows == m1.rows && m0.points.len() == m1.points.len()
+                }
                 (DrawCmd::Text(x), DrawCmd::Text(y)) => x.glyphs.len() == y.glyphs.len(),
                 (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b) && a == b,
             });
@@ -320,6 +423,29 @@ impl DisplayList {
                             _ => *border,
                         },
                         material: m0.lerp(*material, t),
+                    }
+                }
+                (
+                    DrawCmd::MaterialGroup { border: b0, material: m0, .. },
+                    DrawCmd::MaterialGroup { shapes, smooth_px, border, material },
+                ) => DrawCmd::MaterialGroup {
+                    shapes: shapes.clone(),
+                    smooth_px: *smooth_px,
+                    border: match (b0, border) {
+                        (Some(x), Some(y)) => Some(crate::cmd::Border { width: y.width, color: x.color.lerp_oklch(y.color, t) }),
+                        _ => *border,
+                    },
+                    material: m0.lerp(*material, t),
+                },
+                (DrawCmd::MeshGradient { border: b0, mesh: m0, .. }, DrawCmd::MeshGradient { rect, chamfer, border, mesh }) => {
+                    DrawCmd::MeshGradient {
+                        rect: *rect,
+                        chamfer: *chamfer,
+                        border: match (b0, border) {
+                            (Some(x), Some(y)) => Some(crate::cmd::Border { width: y.width, color: x.color.lerp_oklch(y.color, t) }),
+                            _ => *border,
+                        },
+                        mesh: m0.lerp(mesh, t),
                     }
                 }
                 (DrawCmd::Line { color: c0, .. }, DrawCmd::Line { a, b, width, color }) => {
@@ -390,8 +516,8 @@ impl DisplayList {
         let mut n = CmdCounts::default();
         for c in &self.cmds {
             match c {
-                DrawCmd::Rect { .. } => n.rects += 1,
-                DrawCmd::Material { .. } => n.materials += 1,
+                DrawCmd::Rect { .. } | DrawCmd::MeshGradient { .. } => n.rects += 1,
+                DrawCmd::Material { .. } | DrawCmd::MaterialGroup { .. } => n.materials += 1,
                 DrawCmd::Line { .. } => n.lines += 1,
                 DrawCmd::Text(run) => {
                     n.texts += 1;
@@ -511,6 +637,17 @@ fn cmd_line(c: &DrawCmd) -> String {
                 material.hdr_boost
             )
         }
+        DrawCmd::MaterialGroup { shapes, smooth_px, material, .. } => {
+            format!(
+                "material_group {} shapes smooth {smooth_px:.1} blur {:.1} refr {:.1}",
+                shapes.len(),
+                material.blur_radius,
+                material.refraction_px
+            )
+        }
+        DrawCmd::MeshGradient { rect, chamfer, mesh, .. } => {
+            format!("mesh_gradient {} {}x{} chamfer {chamfer:.1} drift {:.3}", r(rect), mesh.cols, mesh.rows, mesh.drift)
+        }
         DrawCmd::Image { rect, image } => format!("image #{} {}", image.0, r(rect)),
         DrawCmd::ClipPush(rect) => format!("clip {}", r(rect)),
         DrawCmd::ClipPop => "unclip".to_string(),
@@ -617,5 +754,41 @@ mod tests {
         assert_eq!(other.cmds()[1], DrawCmd::fill(r(11.0, 22.0, 3.0, 4.0), c));
         assert_eq!(other.cmds()[2], DrawCmd::Line { a: Point::new(10.0, 20.0), b: Point::new(15.0, 25.0), width: 2.0, color: c });
         assert_eq!(other.len(), 4);
+    }
+
+    #[test]
+    fn material_shape_smooth_union_bridges_approaching_droplets() {
+        use crate::cmd::MaterialShape;
+        let left = MaterialShape::new(r(10.0, 20.0, 40.0, 40.0), 6.0);
+        let right = MaterialShape::new(r(60.0, 20.0, 40.0, 40.0), 6.0);
+        // Midpoint (55, 40) lies 5 px outside both boxes: outside under hard union, inside under smooth_px = 24!
+        let hard = MaterialShape::group_inward(&[left, right], 0.0, 55.0, 40.0);
+        let fused = MaterialShape::group_inward(&[left, right], 24.0, 55.0, 40.0);
+        assert!((hard + 5.0).abs() < 1e-4, "hard union is -5 px outside: {hard}");
+        assert!(fused > 0.9, "smooth union bridges the 10 px gap into positive inward SDF: {fused}");
+    }
+
+    #[test]
+    fn mesh_gradient_interpolates_smoothly_in_oklab_without_grey_deadzone() {
+        use crate::cmd::MeshGradient;
+        let blue = Color::hex(0x0066FF);
+        let yellow = Color::hex(0xFFD600);
+        let mesh = MeshGradient::grid(2, 2, &[blue, yellow, blue, yellow]);
+        assert!(mesh.is_valid());
+        let nodes: Vec<[f32; 5]> = mesh
+            .points
+            .iter()
+            .map(|p| {
+                let lab = p.color.to_oklab();
+                [lab.l, lab.a, lab.b, lab.alpha, p.hdr_boost]
+            })
+            .collect();
+        let left = mesh.sample_from_oklab_nodes(&nodes, 0.0, 0.5);
+        let mid = mesh.sample_from_oklab_nodes(&nodes, 0.5, 0.5);
+        let right = mesh.sample_from_oklab_nodes(&nodes, 1.0, 0.5);
+        assert!((left[0] - blue.to_oklab().l).abs() < 1e-4);
+        assert!((right[0] - yellow.to_oklab().l).abs() < 1e-4);
+        let srgb_mid_l = blue.lerp(yellow, 0.5).to_oklab().l;
+        assert!(mid[0] > 0.70 && mid[0] > srgb_mid_l + 0.04, "Oklab midpoint stays luminous ({} vs sRGB {srgb_mid_l})", mid[0]);
     }
 }

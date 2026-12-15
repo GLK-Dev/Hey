@@ -1,4 +1,4 @@
-// Optical SDF material shader (`DrawCmd::Material`).
+// Optical SDF material shader (`DrawCmd::Material` and `DrawCmd::MaterialGroup`).
 // Matches `hey-render-cpu/src/material.rs` (`MaterialQuality::Exact`) on SDR targets,
 // and emits un-clamped extended linear/HDR luminance (`> 1.0`) when `g.hdr.x > 0.5` (`Rgba16Float`).
 
@@ -6,15 +6,22 @@ struct Globals {
     size: vec2<f32>,
     hdr: vec2<f32>, // x: 1.0 when rendering to HDR float target, 0.0 when SDR 8-bit
 };
+
+struct GroupShape {
+    rect: vec4<f32>, // x, y, w, h
+    params: vec4<f32>, // x: chamfer
+};
+
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var backdrop: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read> group_shapes: array<GroupShape>;
 
 struct MatInst {
-    @location(0) shape: vec4<f32>,  // rect x, y, w, h
+    @location(0) shape: vec4<f32>,  // single: rect x,y,w,h (`z >= 0`); group: `[start, 0, -count, border_flag]`
     @location(1) bounds: vec4<f32>, // quad x0, y0, x1, y1
     @location(2) tint: vec4<f32>,   // r, g, b, a (0..1)
     @location(3) spec: vec4<f32>,   // specular r, g, b, a (0..1)
-    @location(4) p0: vec4<f32>,     // chamfer, blur_radius, refraction_px, bezel_width
+    @location(4) p0: vec4<f32>,     // chamfer (or smooth_px for group), blur_radius, refraction_px, bezel_width
     @location(5) p1: vec4<f32>,     // dispersion_px, fresnel, light_pos.x, light_pos.y
     @location(6) p2: vec4<f32>,     // light_radius, hdr_boost, anisotropy, opacity
 };
@@ -74,6 +81,45 @@ fn inward_raw(r: vec4<f32>, c: f32, px: f32, py: f32) -> f32 {
     return d_edge;
 }
 
+fn shape_sd(r: vec4<f32>, c: f32, px: f32, py: f32) -> f32 {
+    let hx = max(r.z * 0.5, 0.0);
+    let hy = max(r.w * 0.5, 0.0);
+    let cx = r.x + hx;
+    let cy = r.y + hy;
+    let qx = abs(px - cx) - hx;
+    let qy = abs(py - cy) - hy;
+    let ox = max(qx, 0.0);
+    let oy = max(qy, 0.0);
+    var d = sqrt(ox * ox + oy * oy) + min(max(qx, qy), 0.0);
+    if (c > 0.0) {
+        let d_tl = ((r.x + r.y + c) - (px + py)) * INV_SQRT2;
+        let d_br = ((px + py) - (r.x + r.z + r.y + r.w - c)) * INV_SQRT2;
+        d = max(d, max(d_tl, d_br));
+    }
+    return d;
+}
+
+fn smin_poly(a: f32, b: f32, k: f32) -> f32 {
+    if (k <= 0.0001) {
+        return min(a, b);
+    }
+    let h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+fn group_inward(start: u32, count: u32, k: f32, px: f32, py: f32) -> f32 {
+    if (count == 0u) {
+        return -1e6;
+    }
+    let s0 = group_shapes[start];
+    var d = shape_sd(s0.rect, max(s0.params.x, 0.0), px, py);
+    for (var i: u32 = 1u; i < count; i = i + 1u) {
+        let si = group_shapes[start + i];
+        d = smin_poly(d, shape_sd(si.rect, max(si.params.x, 0.0), px, py), k);
+    }
+    return -d;
+}
+
 fn texel_rgb(gx: i32, gy: i32) -> vec3<f32> {
     let dims = vec2<i32>(textureDimensions(backdrop));
     let cx = clamp(gx, 0, max(dims.x - 1, 0));
@@ -125,22 +171,50 @@ fn sdr_tonemap_ch(x: f32, hdr_boost: f32) -> f32 {
 fn fs(in: VOut) -> @location(0) vec4<f32> {
     let px = floor(in.pos.x);
     let py = floor(in.pos.y);
-    let c = max(in.p0.x, 0.0);
-    let cov = shape_cov(in.shape, c, px, py);
-    if (cov <= 0.0) {
-        return vec4<f32>(0.0);
-    }
     let cx = px + 0.5;
     let cy = py + 0.5;
-    let gx = inward_raw(in.shape, c, cx - 0.5, cy) - inward_raw(in.shape, c, cx + 0.5, cy);
-    let gy = inward_raw(in.shape, c, cx, cy - 0.5) - inward_raw(in.shape, c, cx, cy + 0.5);
+    let c = max(in.p0.x, 0.0);
+
+    var cov = 0.0;
+    var gx = 0.0;
+    var gy = 0.0;
+    var inward = 0.0;
+
+    if (in.shape.z < 0.0) {
+        let g_start = u32(max(in.shape.x, 0.0) + 0.5);
+        let g_count = u32(max(-in.shape.z, 0.0) + 0.5);
+        let d_in = group_inward(g_start, g_count, c, cx, cy);
+        if (in.shape.w < 0.0) {
+            let h = -in.shape.w;
+            let b_cov = max(clamp(0.5 + d_in + h, 0.0, 1.0) - clamp(0.5 + d_in - h, 0.0, 1.0), 0.0);
+            if (b_cov <= 0.0) {
+                return vec4<f32>(0.0);
+            }
+            return vec4<f32>(in.tint.rgb, in.tint.a * b_cov);
+        }
+        cov = clamp(0.5 + d_in, 0.0, 1.0);
+        if (cov <= 0.0) {
+            return vec4<f32>(0.0);
+        }
+        gx = group_inward(g_start, g_count, c, cx - 0.5, cy) - group_inward(g_start, g_count, c, cx + 0.5, cy);
+        gy = group_inward(g_start, g_count, c, cx, cy - 0.5) - group_inward(g_start, g_count, c, cx, cy + 0.5);
+        inward = max(d_in, 0.0);
+    } else {
+        cov = shape_cov(in.shape, c, px, py);
+        if (cov <= 0.0) {
+            return vec4<f32>(0.0);
+        }
+        gx = inward_raw(in.shape, c, cx - 0.5, cy) - inward_raw(in.shape, c, cx + 0.5, cy);
+        gy = inward_raw(in.shape, c, cx, cy - 0.5) - inward_raw(in.shape, c, cx, cy + 0.5);
+        inward = max(inward_raw(in.shape, c, cx, cy), 0.0);
+    }
+
     let glen = sqrt(gx * gx + gy * gy);
     var n = vec2<f32>(0.0, -1.0);
     if (glen > 0.0001) {
         n = vec2<f32>(gx / glen, gy / glen);
     }
 
-    let inward = max(inward_raw(in.shape, c, cx, cy), 0.0);
     let bezel = max(in.p0.w, 1.0);
     let t = clamp(1.0 - inward / bezel, 0.0, 1.0);
     let rim = t * t * (3.0 - 2.0 * t);

@@ -430,4 +430,66 @@ mod tests {
         r.render(&l, Viewport { width: 64, height: 64, scale: 1.0 });
         assert_eq!(r.fb.pixel(40, 10), Color::rgb(0, 0, 0));
     }
+
+    #[test]
+    fn mesh_gradient_participates_in_tile_damage_identically_to_full_redraw() {
+        let vp = Viewport { width: 192, height: 128, scale: 1.0 };
+        let mesh = hey_draw::MeshGradient::grid(
+            3,
+            2,
+            &[
+                Color::hex(0x0D47A1),
+                Color::hex(0x00ACC1),
+                Color::hex(0x7C4DFF),
+                Color::hex(0x1B5E20),
+                Color::hex(0xFFB300),
+                Color::hex(0xE91E63),
+            ],
+        )
+        .displace(1, 0, 0.08, 0.06);
+
+        let build = |knob_x: f32| {
+            let mut l = DisplayList::new();
+            l.push(DrawCmd::MeshGradient { rect: Rect::new(8.0, 8.0, 176.0, 112.0), chamfer: 10.0, border: None, mesh: mesh.clone() });
+            l.push(DrawCmd::fill(Rect::new(knob_x, 20.0, 16.0, 16.0), Color::hex(0xFFFFFF)));
+            l
+        };
+
+        let mut tiled = CpuRenderer::new(192, 128);
+        tiled.render(&build(16.0), vp);
+        tiled.render(&build(16.0), vp);
+        assert_eq!(tiled.tile_stats().dirty, 0, "static MeshGradient triggers 0 dirty tiles");
+
+        tiled.render(&build(140.0), vp);
+        assert!(tiled.tile_stats().dirty < tiled.tile_stats().total, "moving foreground redraws only touched tiles");
+
+        let mut full = CpuRenderer::new(192, 128);
+        full.tile_damage = false;
+        full.render(&build(140.0), vp);
+        assert_eq!(tiled.fb.data, full.fb.data, "tile-damaged MeshGradient matches full redraw byte-for-byte");
+    }
+
+    #[test]
+    fn material_group_fuses_droplets_across_gap() {
+        let vp = Viewport { width: 120, height: 80, scale: 1.0 };
+        let mut r = CpuRenderer::new(120, 80);
+        r.material_quality = hey_draw::MaterialQuality::Exact;
+        let shapes = vec![
+            hey_draw::MaterialShape::new(Rect::new(16.0, 20.0, 36.0, 40.0), 6.0),
+            hey_draw::MaterialShape::new(Rect::new(60.0, 20.0, 36.0, 40.0), 6.0),
+        ];
+        let mat = hey_draw::OpticalMaterial { tint: Color::rgba(60, 180, 255, 190), ..hey_draw::OpticalMaterial::default() };
+
+        let mut separate = DisplayList::new();
+        separate.push(DrawCmd::MaterialGroup { shapes: shapes.clone(), smooth_px: 0.0, border: None, material: mat });
+        r.render(&separate, vp);
+        // Gap centre (56, 40) is untouched black when smooth_px == 0.
+        assert_eq!(r.fb.pixel(56, 40), Color::rgb(0, 0, 0));
+
+        let mut fused = DisplayList::new();
+        fused.push(DrawCmd::MaterialGroup { shapes, smooth_px: 22.0, border: None, material: mat });
+        r.render(&fused, vp);
+        let bridge = r.fb.pixel(56, 40);
+        assert!(bridge.b > 100, "smooth_px=22 bridges the gap with optical glass colour: {bridge:?}");
+    }
 }

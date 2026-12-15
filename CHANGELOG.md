@@ -4,6 +4,14 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-15
+
+### Added
+- **SDF Smooth-Union Liquid-Glass Clusters (`0.3.5`)**: `MaterialShape` and `DrawCmd::MaterialGroup` in `hey-draw`, plus declarative `GlassCluster` and `GlassLobe` containers in `hey-materials`. Polynomial smooth-minimum union (`smin`) fuses approaching chamfered lobes across their Fresnel rims, Kawase backdrop blur, lens refraction, chromatic dispersion, and meniscus borders on both `CpuRenderer` (`Exact` and `Fast`) and `GpuRenderer` (`material.wgsl`), tracking `.morph()` spring physics mid-flight.
+- **Perceptual 2D `MeshGradient` (`0.3.5`)**: `MeshPoint`, `MeshGradient`, and `DrawCmd::MeshGradient` in `hey-draw`, `MeshBackdrop` in `hey-materials`, 64×64 tile-damaged software rasterization in `hey-render-cpu`, and analytic WGSL evaluation in `hey-render-gpu` (`mesh.wgsl` with `Rgba16Float` HDR output). Combines `C1` cubic Hermite UV domain warping with 4×4 bicubic Catmull-Rom `Oklab` interpolation and optional `Env::clock_ms()` organic drift (automatically frozen under `prefers-reduced-motion` and `eco_mode`).
+- **Shared Spatial Cursor Light Field (`0.3.5`)**: `LightRig`, `Env::light_rig()`, `Ui::set_light_rig()`, and `Ui::set_eco_mode()` in `hey-widgets` ( plus `Theme::appearance()` / `is_dark()` / `is_high_contrast()` / `is_reduced_motion()` in `hey-style`), illuminating neighbouring `GlassPanel` and `GlassCluster` borders and Fresnel rims before pointer entry and automatically turning off in reduced-motion, high-contrast, or low-power mode.
+- **`examples/gallery` Optics Showcase (`0.3.5`)**: updated the `Optics` tab with a live animated 3×3 OKLCH `MeshBackdrop`, interactive spring-fusing `GlassCluster` droplets (`Fuse Droplets` / `Split Droplets`), and shared `LightRig` border illumination across adjacent optical cards.
+
 ## [0.3.4] - 2026-12-14
 
 ### Fixed

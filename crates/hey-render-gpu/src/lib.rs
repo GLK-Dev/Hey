@@ -21,7 +21,9 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use hey_core::{Color, Point, Rect};
-use hey_draw::{BlendMode, DisplayList, DrawCmd, ImageId, ImageStore, OpticalMaterial, Transform2D, UiRenderer, Viewport};
+use hey_draw::{
+    BlendMode, Border, DisplayList, DrawCmd, ImageId, ImageStore, MaterialShape, OpticalMaterial, Transform2D, UiRenderer, Viewport,
+};
 use hey_text::Fonts;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -88,6 +90,38 @@ struct MatInst {
 
 const _: () = assert!(std::mem::size_of::<MatInst>() == 112);
 
+/// One chamfered lobe uploaded to `material.wgsl` (`group_shapes` storage buffer). 32 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct GpuGroupShape {
+    rect: [f32; 4],
+    meta: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuGroupShape>() == 32);
+
+/// One 2D `MeshGradient` quad (`DrawCmd::MeshGradient`). 48 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct MeshInst {
+    rect: [f32; 4],
+    bounds: [f32; 4],
+    meta: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<MeshInst>() == 48);
+
+/// One precomputed Hermite + Oklab vertex in `mesh.wgsl` (`nodes` storage buffer). 48 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct GpuMeshNode {
+    lab_a: [f32; 4],
+    d_tu: [f32; 4],
+    tv_boost: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuMeshNode>() == 48);
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
@@ -124,6 +158,7 @@ impl std::error::Error for GpuError {}
 enum Kind {
     Shape,
     Material,
+    Mesh,
     Glyph,
     Sdf,
     ColorGlyph,
@@ -191,7 +226,16 @@ pub struct GpuRenderer {
     mat_bind: wgpu::BindGroup,
     materials: wgpu::Buffer,
     materials_cap: u64,
+    group_shapes_buf: wgpu::Buffer,
+    group_shapes_cap: u64,
     backdrop_tex: wgpu::Texture,
+    mesh_pipeline: wgpu::RenderPipeline,
+    mesh_bgl: wgpu::BindGroupLayout,
+    mesh_bind: wgpu::BindGroup,
+    meshes_buf: wgpu::Buffer,
+    meshes_cap: u64,
+    mesh_nodes_buf: wgpu::Buffer,
+    mesh_nodes_cap: u64,
     layer_pipeline: wgpu::RenderPipeline,
     layer_bgl: wgpu::BindGroupLayout,
     layers_buf: wgpu::Buffer,
@@ -613,6 +657,16 @@ impl GpuRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let mat_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -655,9 +709,81 @@ impl GpuRenderer {
             cache: None,
         });
         let backdrop_tex = Self::make_backdrop(&device, format, width, height);
-        let mat_bind = Self::make_mat_bind(&device, &mat_bgl, &globals, &backdrop_tex);
+        let group_shapes_cap = 64 * std::mem::size_of::<GpuGroupShape>() as u64;
+        let group_shapes_buf = Self::make_storage(&device, group_shapes_cap);
+        let mat_bind = Self::make_mat_bind(&device, &mat_bgl, &globals, &backdrop_tex, &group_shapes_buf);
         let materials_cap = 64 * std::mem::size_of::<MatInst>() as u64;
         let materials = Self::make_instances(&device, materials_cap);
+
+        let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hey-mesh-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("mesh.wgsl").into()),
+        });
+        let mesh_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hey-mesh-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hey-mesh-layout"),
+            bind_group_layouts: &[&mesh_bgl],
+            push_constant_ranges: &[],
+        });
+        let mesh_attrs = wgpu::vertex_attr_array![
+            0 => Float32x4,
+            1 => Float32x4,
+            2 => Float32x4
+        ];
+        let mesh_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hey-mesh-pipeline"),
+            layout: Some(&mesh_layout),
+            vertex: wgpu::VertexState {
+                module: &mesh_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<MeshInst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &mesh_attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &mesh_shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(over), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let meshes_cap = 32 * std::mem::size_of::<MeshInst>() as u64;
+        let meshes_buf = Self::make_instances(&device, meshes_cap);
+        let mesh_nodes_cap = 256 * std::mem::size_of::<GpuMeshNode>() as u64;
+        let mesh_nodes_buf = Self::make_storage(&device, mesh_nodes_cap);
+        let mesh_bind = Self::make_mesh_bind(&device, &mesh_bgl, &globals, &mesh_nodes_buf);
 
         let layer_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hey-layer-shader"),
@@ -750,7 +876,16 @@ impl GpuRenderer {
             mat_bind,
             materials,
             materials_cap,
+            group_shapes_buf,
+            group_shapes_cap,
             backdrop_tex,
+            mesh_pipeline,
+            mesh_bgl,
+            mesh_bind,
+            meshes_buf,
+            meshes_cap,
+            mesh_nodes_buf,
+            mesh_nodes_cap,
             layer_pipeline,
             layer_bgl,
             layers_buf,
@@ -837,7 +972,7 @@ impl GpuRenderer {
             self.width = w;
             self.height = h;
             self.backdrop_tex = Self::make_backdrop(&self.device, self.format, w, h);
-            self.mat_bind = Self::make_mat_bind(&self.device, &self.mat_bgl, &self.globals, &self.backdrop_tex);
+            self.mat_bind = Self::make_mat_bind(&self.device, &self.mat_bgl, &self.globals, &self.backdrop_tex, &self.group_shapes_buf);
             self.layer_pool.clear();
         }
         Ok(())
@@ -865,11 +1000,21 @@ impl GpuRenderer {
         })
     }
 
+    fn make_storage(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hey-storage"),
+            size: size.max(64),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
     fn make_mat_bind(
         device: &wgpu::Device,
         bgl: &wgpu::BindGroupLayout,
         globals: &wgpu::Buffer,
         backdrop: &wgpu::Texture,
+        group_shapes: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         let view = backdrop.create_view(&Default::default());
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -878,6 +1023,18 @@ impl GpuRenderer {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 2, resource: group_shapes.as_entire_binding() },
+            ],
+        })
+    }
+
+    fn make_mesh_bind(device: &wgpu::Device, bgl: &wgpu::BindGroupLayout, globals: &wgpu::Buffer, nodes: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hey-mesh-bind"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: nodes.as_entire_binding() },
             ],
         })
     }
@@ -1360,6 +1517,30 @@ fn mat_inst(rect: &Rect, chamfer: f32, m: &OpticalMaterial) -> MatInst {
     }
 }
 
+fn mat_group_inst(area: &Rect, start: u32, count: u32, smooth_px: f32, m: &OpticalMaterial) -> MatInst {
+    MatInst {
+        shape: [start as f32, 0.0, -(count as f32), 0.0],
+        bounds: [area.x.floor(), area.y.floor(), area.right().ceil(), area.bottom().ceil()],
+        tint: rgba(m.tint),
+        spec: rgba(m.specular_color),
+        p0: [smooth_px.max(0.0), m.blur_radius, m.refraction_px, m.bezel_width.max(1.0)],
+        p1: [m.dispersion_px, m.fresnel, m.light_pos.x, m.light_pos.y],
+        p2: [m.light_radius, m.hdr_boost, m.anisotropy, m.opacity],
+    }
+}
+
+fn mat_group_border_inst(area: &Rect, start: u32, count: u32, smooth_px: f32, b: &Border) -> MatInst {
+    MatInst {
+        shape: [start as f32, 0.0, -(count as f32), -(b.width.max(0.0) * 0.5)],
+        bounds: [area.x.floor(), area.y.floor(), area.right().ceil(), area.bottom().ceil()],
+        tint: rgba(b.color),
+        spec: [0.0; 4],
+        p0: [smooth_px.max(0.0), 0.0, 0.0, 1.0],
+        p1: [0.0; 4],
+        p2: [0.0, 1.0, 0.0, 1.0],
+    }
+}
+
 fn inst(shape: &Rect, kind: f32, color: Color, p: [f32; 4], bounds: &Rect) -> Instance {
     Instance {
         shape: [shape.x, shape.y, shape.w, shape.h],
@@ -1411,7 +1592,7 @@ impl UiRenderer for GpuRenderer {
             self.width = w;
             self.height = h;
             self.backdrop_tex = Self::make_backdrop(&self.device, self.format, w, h);
-            self.mat_bind = Self::make_mat_bind(&self.device, &self.mat_bgl, &self.globals, &self.backdrop_tex);
+            self.mat_bind = Self::make_mat_bind(&self.device, &self.mat_bgl, &self.globals, &self.backdrop_tex, &self.group_shapes_buf);
             self.layer_pool.clear();
             if let Some(p) = &mut self.present {
                 p.config.width = w;
@@ -1441,6 +1622,9 @@ impl UiRenderer for GpuRenderer {
         let mut color_glyphs: Vec<GlyphInst> = Vec::new();
         let mut instances: Vec<Instance> = Vec::new();
         let mut mat_instances: Vec<MatInst> = Vec::new();
+        let mut group_shapes: Vec<GpuGroupShape> = Vec::new();
+        let mut mesh_instances: Vec<MeshInst> = Vec::new();
+        let mut mesh_nodes: Vec<GpuMeshNode> = Vec::new();
         let mut layer_instances: Vec<LayerInst> = Vec::new();
         let mut glyphs: Vec<GlyphInst> = Vec::new();
         let mut steps: Vec<Step> = Vec::new();
@@ -1505,6 +1689,99 @@ impl UiRenderer for GpuRenderer {
                     let half = b.width / 2.0;
                     instances.push(inst(&tr, KIND_BORDER, b.color, [tc.max(0.0), half, 0.0, 0.0], &inflate(&tr, half + 1.0)));
                     push_step_batch(&mut steps, cur_target, Kind::Shape, sc, s, instances.len() as u32);
+                }
+                continue;
+            }
+            if let DrawCmd::MaterialGroup { shapes, smooth_px, border, material } = cmd {
+                let xformed_shapes: Vec<MaterialShape>;
+                let (eff_shapes, eff_smooth, eff_border) = if cur_xf.is_identity() {
+                    (shapes.as_slice(), *smooth_px, *border)
+                } else {
+                    let Some(inv) = cur_xf.invert() else { continue };
+                    let px_scale = inv.pixel_scale();
+                    xformed_shapes =
+                        shapes.iter().map(|s| MaterialShape::new(cur_xf.transform_rect_bounds(s.rect), s.chamfer / px_scale)).collect();
+                    let tb = border.map(|b| Border { width: b.width / px_scale, color: b.color });
+                    (xformed_shapes.as_slice(), *smooth_px / px_scale, tb)
+                };
+                let border_half = eff_border.map_or(0.0, |b| b.width.max(0.0) * 0.5);
+                let Some(area) = MaterialShape::group_bounds(eff_shapes, eff_smooth, border_half + 2.0) else {
+                    continue;
+                };
+                let g_start = group_shapes.len() as u32;
+                for s in eff_shapes {
+                    if s.rect.w > 0.0 && s.rect.h > 0.0 {
+                        group_shapes.push(GpuGroupShape {
+                            rect: [s.rect.x, s.rect.y, s.rect.w, s.rect.h],
+                            meta: [s.chamfer.max(0.0), 0.0, 0.0, 0.0],
+                        });
+                    }
+                }
+                let g_count = group_shapes.len() as u32 - g_start;
+                if g_count > 0 {
+                    let m_start = mat_instances.len() as u32;
+                    if material.opacity > 0.0 {
+                        mat_instances.push(mat_group_inst(&area, g_start, g_count, eff_smooth, material));
+                    }
+                    if let Some(b) = eff_border {
+                        if b.width > 0.0 && b.color.a > 0 {
+                            mat_instances.push(mat_group_border_inst(&area, g_start, g_count, eff_smooth, &b));
+                        }
+                    }
+                    let m_end = mat_instances.len() as u32;
+                    if m_end > m_start {
+                        push_step_batch(&mut steps, cur_target, Kind::Material, sc, m_start, m_end);
+                    }
+                }
+                continue;
+            }
+            if let DrawCmd::MeshGradient { rect, chamfer, border, mesh } = cmd {
+                if !mesh.is_valid() {
+                    continue;
+                }
+                let (tr, tc, tb) = if cur_xf.is_identity() {
+                    (*rect, *chamfer, *border)
+                } else {
+                    let Some(inv) = cur_xf.invert() else { continue };
+                    let px_scale = inv.pixel_scale();
+                    (
+                        cur_xf.transform_rect_bounds(*rect),
+                        *chamfer / px_scale,
+                        border.map(|b| Border { width: b.width / px_scale, color: b.color }),
+                    )
+                };
+                if tr.w > 0.0 && tr.h > 0.0 {
+                    let node_offset = mesh_nodes.len() as u32;
+                    let du_reg = 1.0 / (mesh.cols - 1) as f32;
+                    let dv_reg = 1.0 / (mesh.rows - 1) as f32;
+                    for r in 0..mesh.rows {
+                        for c in 0..mesh.cols {
+                            let p = mesh.points[(r * mesh.cols + c) as usize];
+                            let lab = p.color.to_oklab();
+                            let eff = mesh.effective_uv(c, r);
+                            let reg_x = c as f32 * du_reg;
+                            let reg_y = r as f32 * dv_reg;
+                            mesh_nodes.push(GpuMeshNode {
+                                lab_a: [lab.l, lab.a, lab.b, lab.alpha],
+                                d_tu: [reg_x - eff.x, reg_y - eff.y, du_reg - p.tangent_u.x, -p.tangent_u.y],
+                                tv_boost: [-p.tangent_v.x, dv_reg - p.tangent_v.y, p.hdr_boost, 0.0],
+                            });
+                        }
+                    }
+                    let b_rect = inflate(&tr, 1.0);
+                    let m_idx = mesh_instances.len() as u32;
+                    mesh_instances.push(MeshInst {
+                        rect: [tr.x, tr.y, tr.w, tr.h],
+                        bounds: [b_rect.x.floor(), b_rect.y.floor(), b_rect.right().ceil(), b_rect.bottom().ceil()],
+                        meta: [tc.max(0.0), mesh.cols as f32, mesh.rows as f32, node_offset as f32],
+                    });
+                    push_step_batch(&mut steps, cur_target, Kind::Mesh, sc, m_idx, m_idx + 1);
+                    if let Some(b) = tb {
+                        let s = instances.len() as u32;
+                        let half = b.width / 2.0;
+                        instances.push(inst(&tr, KIND_BORDER, b.color, [tc.max(0.0), half, 0.0, 0.0], &inflate(&tr, half + 1.0)));
+                        push_step_batch(&mut steps, cur_target, Kind::Shape, sc, s, instances.len() as u32);
+                    }
                 }
                 continue;
             }
@@ -1587,6 +1864,16 @@ impl UiRenderer for GpuRenderer {
             self.queue.write_buffer(&self.layers_buf, 0, lbytes);
         }
 
+        let gs_bytes: &[u8] = bytemuck::cast_slice(&group_shapes);
+        if gs_bytes.len() as u64 > self.group_shapes_cap {
+            self.group_shapes_cap = (gs_bytes.len() as u64).next_power_of_two();
+            self.group_shapes_buf = Self::make_storage(&self.device, self.group_shapes_cap);
+            self.mat_bind = Self::make_mat_bind(&self.device, &self.mat_bgl, &self.globals, &self.backdrop_tex, &self.group_shapes_buf);
+        }
+        if !gs_bytes.is_empty() {
+            self.queue.write_buffer(&self.group_shapes_buf, 0, gs_bytes);
+        }
+
         let mbytes: &[u8] = bytemuck::cast_slice(&mat_instances);
         if mbytes.len() as u64 > self.materials_cap {
             self.materials_cap = (mbytes.len() as u64).next_power_of_two();
@@ -1594,6 +1881,25 @@ impl UiRenderer for GpuRenderer {
         }
         if !mbytes.is_empty() {
             self.queue.write_buffer(&self.materials, 0, mbytes);
+        }
+
+        let mn_bytes: &[u8] = bytemuck::cast_slice(&mesh_nodes);
+        if mn_bytes.len() as u64 > self.mesh_nodes_cap {
+            self.mesh_nodes_cap = (mn_bytes.len() as u64).next_power_of_two();
+            self.mesh_nodes_buf = Self::make_storage(&self.device, self.mesh_nodes_cap);
+            self.mesh_bind = Self::make_mesh_bind(&self.device, &self.mesh_bgl, &self.globals, &self.mesh_nodes_buf);
+        }
+        if !mn_bytes.is_empty() {
+            self.queue.write_buffer(&self.mesh_nodes_buf, 0, mn_bytes);
+        }
+
+        let mesh_bytes: &[u8] = bytemuck::cast_slice(&mesh_instances);
+        if mesh_bytes.len() as u64 > self.meshes_cap {
+            self.meshes_cap = (mesh_bytes.len() as u64).next_power_of_two();
+            self.meshes_buf = Self::make_instances(&self.device, self.meshes_cap);
+        }
+        if !mesh_bytes.is_empty() {
+            self.queue.write_buffer(&self.meshes_buf, 0, mesh_bytes);
         }
         let gbytes: &[u8] = bytemuck::cast_slice(&glyphs);
         if gbytes.len() as u64 > self.glyphs_cap {
@@ -1823,6 +2129,11 @@ impl UiRenderer for GpuRenderer {
                                         pass.set_pipeline(&self.mat_pipeline);
                                         pass.set_bind_group(0, &self.mat_bind, &[]);
                                         pass.set_vertex_buffer(0, self.materials.slice(..));
+                                    }
+                                    Kind::Mesh => {
+                                        pass.set_pipeline(&self.mesh_pipeline);
+                                        pass.set_bind_group(0, &self.mesh_bind, &[]);
+                                        pass.set_vertex_buffer(0, self.meshes_buf.slice(..));
                                     }
                                 }
                                 bound = Some(b.kind);

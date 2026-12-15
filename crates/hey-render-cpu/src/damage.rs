@@ -59,7 +59,12 @@ pub(crate) fn has_material(items: &[(DrawCmd, Option<Rect>)]) -> bool {
     items.iter().any(|(c, _)| {
         matches!(
             c,
-            DrawCmd::Material { .. } | DrawCmd::PushLayer { .. } | DrawCmd::PopLayer | DrawCmd::PushTransform(_) | DrawCmd::PopTransform
+            DrawCmd::Material { .. }
+                | DrawCmd::MaterialGroup { .. }
+                | DrawCmd::PushLayer { .. }
+                | DrawCmd::PopLayer
+                | DrawCmd::PushTransform(_)
+                | DrawCmd::PopTransform
         )
     })
 }
@@ -98,6 +103,10 @@ fn bounds(cmd: &DrawCmd) -> Option<Rect> {
                 y1 = y1.max(g.y);
             }
             Rect::new(x0 - 2.0 * s, y0 - 2.0 * s, x1 - x0 + 4.0 * s, y1 - y0 + 3.0 * s)
+        }
+        DrawCmd::MeshGradient { rect, border, .. } => {
+            let b = border.map_or(0.0, |b| b.width.max(0.0));
+            inflate(rect, b + 2.0)
         }
         DrawCmd::Image { rect, .. } => inflate(rect, 2.0),
         // Materials are handled before bounds are needed; clips are not drawn.

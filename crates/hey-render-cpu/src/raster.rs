@@ -38,6 +38,12 @@ pub fn draw(
         DrawCmd::Material { rect, chamfer, border, material } => {
             crate::material::draw_material(fb, rect, *chamfer, border, material, clip, mat_quality);
         }
+        DrawCmd::MaterialGroup { shapes, smooth_px, border, material } => {
+            crate::material::draw_material_group(fb, shapes, *smooth_px, border, material, clip, mat_quality);
+        }
+        DrawCmd::MeshGradient { rect, chamfer, border, mesh } => {
+            crate::material::draw_mesh_gradient(fb, rect, *chamfer, border, mesh, clip);
+        }
         DrawCmd::Line { a, b, width, color } => {
             if *width <= 0.0 {
                 return;
@@ -173,6 +179,17 @@ fn draw_transformed(
         DrawCmd::Material { rect, chamfer, border, material } => {
             let tr = xf.transform_rect_bounds(*rect);
             crate::material::draw_material(fb, &tr, *chamfer / px_scale, border, material, clip, mat_quality);
+        }
+        DrawCmd::MaterialGroup { shapes, smooth_px, border, material } => {
+            let t_shapes: Vec<hey_draw::MaterialShape> =
+                shapes.iter().map(|s| hey_draw::MaterialShape::new(xf.transform_rect_bounds(s.rect), s.chamfer / px_scale)).collect();
+            let t_border = border.map(|b| Border { width: b.width / px_scale, color: b.color });
+            crate::material::draw_material_group(fb, &t_shapes, *smooth_px / px_scale, &t_border, material, clip, mat_quality);
+        }
+        DrawCmd::MeshGradient { rect, chamfer, border, mesh } => {
+            let tr = xf.transform_rect_bounds(*rect);
+            let t_border = border.map(|b| Border { width: b.width / px_scale, color: b.color });
+            crate::material::draw_mesh_gradient(fb, &tr, *chamfer / px_scale, &t_border, mesh, clip);
         }
         _ => {}
     }

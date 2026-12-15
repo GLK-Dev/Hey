@@ -376,6 +376,31 @@ impl Theme {
         t
     }
 
+    /// True when the desktop background luminance is dark (`Oklab.l < 0.5`).
+    pub fn is_dark(&self) -> bool {
+        self.palette.desktop.to_oklab().l < 0.5
+    }
+
+    /// True when this theme is a high-contrast accessibility theme.
+    pub fn is_high_contrast(&self) -> bool {
+        self.id.contains("high-contrast")
+    }
+
+    /// True when transition durations are zeroed (`prefers-reduced-motion`).
+    pub fn is_reduced_motion(&self) -> bool {
+        self.fast_ms <= 0.0 && self.base_ms <= 0.0
+    }
+
+    /// Reconstructs the effective [`Appearance`] flags of this theme.
+    pub fn appearance(&self) -> Appearance {
+        Appearance {
+            dark: self.is_dark(),
+            high_contrast: self.is_high_contrast(),
+            reduce_motion: self.is_reduced_motion(),
+            text_scale: (self.text_scale * 100.0).round().clamp(50.0, 400.0) as u16,
+        }
+    }
+
     /// Disables transitions (the `prefers-reduced-motion` equivalent): all durations become zero.
     pub fn reduced_motion(mut self) -> Theme {
         self.fast_ms = 0.0;

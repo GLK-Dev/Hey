@@ -41,11 +41,49 @@ pub struct Env {
     dir_override: Cell<Option<Direction>>,
     /// Instantaneous scroll speed (logical px/s) of the active scroll ancestor.
     scroll_speed: Cell<f32>,
+    /// Shared pointer-proximity spatial light field for optical materials.
+    light_rig: Cell<LightRig>,
+    /// Low-power / battery-saver mode disabling ambient spatial lighting and heavy optical effects.
+    eco_mode: Cell<bool>,
     /// Shared per-UI drag state for interactive dock tab strips (`dock_view_interactive`).
     pub(crate) dock_drag: RefCell<crate::dock::DockDragBoard>,
 }
 
+/// Shared pointer-proximity virtual light source stored in [`Env`] for optical materials.
+///
+/// Neighbouring material surfaces sample the same cursor position in logical UI coordinates so
+/// specular Fresnel rims and borders illuminate smoothly before the pointer enters a surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightRig {
+    /// Current pointer coordinate in logical UI pixels (`None` when outside the window or suppressed).
+    pub pointer: Option<Point>,
+    /// Falloff radius in logical UI pixels (`0.0` disables spatial cursor lighting).
+    pub radius: f32,
+    /// Specular intensity multiplier (`1.0` = nominal, `0.0` = disabled).
+    pub intensity: f32,
+}
+
+impl Default for LightRig {
+    fn default() -> Self {
+        Self { pointer: None, radius: 260.0, intensity: 1.0 }
+    }
+}
+
 impl Env {
+    /// Effective shared cursor light field, automatically suppressed under reduced motion,
+    /// high contrast, or [`Env::eco_mode`].
+    pub fn light_rig(&self) -> LightRig {
+        if self.theme.fast_ms <= 0.0 || self.theme.is_reduced_motion() || self.theme.is_high_contrast() || self.eco_mode.get() {
+            LightRig { pointer: None, radius: 0.0, intensity: 0.0 }
+        } else {
+            self.light_rig.get()
+        }
+    }
+
+    /// True when low-power / battery-saver mode is active (see [`Ui::set_eco_mode`]).
+    pub fn eco_mode(&self) -> bool {
+        self.eco_mode.get()
+    }
     /// Milliseconds of animation time [`Ui::tick`] has advanced so far. Looping animations
     /// (indeterminate progress) derive their phase from it, so a frame depends only on the ticks.
     pub fn clock_ms(&self) -> f64 {
@@ -136,6 +174,10 @@ pub trait Widget<Msg> {
     fn release(&mut self, _env: &Env, _rect: Rect, _pos: Point, _sink: &MsgSink<Msg>) {}
     /// True when the widget drives its own continuous state transition (skipping `Ui`'s `DisplayList` crossfade).
     fn own_state_transition(&self) -> bool {
+        false
+    }
+    /// True when this widget illuminates from [`Env::light_rig`] while the pointer moves outside its bounds.
+    fn uses_light_rig(&self) -> bool {
         false
     }
     /// Mouse wheel (`dy` < 0 is down, in logical px, see `UiEvent::Wheel`); `true` means handled.
@@ -413,6 +455,8 @@ impl<Msg: 'static> Ui<Msg> {
                 mods: Cell::new(Modifiers::default()),
                 dir_override: Cell::new(None),
                 scroll_speed: Cell::new(0.0),
+                light_rig: Cell::new(LightRig::default()),
+                eco_mode: Cell::new(false),
                 dock_drag: RefCell::default(),
             }),
             sink,
@@ -474,8 +518,34 @@ impl<Msg: 'static> Ui<Msg> {
             mods: Cell::new(self.env.mods.get()),
             dir_override: Cell::new(None),
             scroll_speed: Cell::new(0.0),
+            light_rig: Cell::new(self.env.light_rig.get()),
+            eco_mode: Cell::new(self.env.eco_mode.get()),
             dock_drag: RefCell::new(self.env.dock_drag.take()),
         });
+    }
+
+    /// Configures the shared pointer-proximity spatial light field (`radius` in logical pixels,
+    /// `intensity >= 0.0`) sampled by optical material widgets via [`Env::light_rig`].
+    pub fn set_light_rig(&mut self, radius: f32, intensity: f32) {
+        let mut rig = self.env.light_rig.get();
+        rig.radius = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
+        rig.intensity = if intensity.is_finite() { intensity.max(0.0) } else { 0.0 };
+        self.env.light_rig.set(rig);
+    }
+
+    /// Enables or disables low-power / battery-saver mode, suppressing ambient cursor lighting
+    /// and reducing optical blur/dispersion cost.
+    pub fn set_eco_mode(&mut self, eco: bool) {
+        self.env.eco_mode.set(eco);
+    }
+
+    /// Current low-power / battery-saver mode flag (see [`Ui::set_eco_mode`]).
+    pub fn eco_mode(&self) -> bool {
+        self.env.eco_mode()
+    }
+
+    fn has_light_rig_listeners(&self) -> bool {
+        self.nodes.values().any(|n| n.widget.uses_light_rig()) || self.overlays.iter().any(|o| o.widget.uses_light_rig())
     }
 
     /// Sets the locale (BCP 47, such as `"de-DE"`) that widgets format numbers and dates with
@@ -1268,6 +1338,22 @@ impl<Msg: 'static> Ui<Msg> {
         }
         let converted = self.to_logical(ev);
         let ev = converted.as_ref().unwrap_or(ev);
+        let light_dirty = match ev {
+            UiEvent::PointerMove { pos } => {
+                let mut rig = self.env.light_rig.get();
+                let moved = rig.pointer != Some(*pos);
+                rig.pointer = Some(*pos);
+                self.env.light_rig.set(rig);
+                moved && self.env.light_rig().radius > 0.0 && self.has_light_rig_listeners()
+            }
+            UiEvent::PointerLeave => {
+                let mut rig = self.env.light_rig.get();
+                let had = rig.pointer.take().is_some();
+                self.env.light_rig.set(rig);
+                had && self.env.light_rig().radius > 0.0 && self.has_light_rig_listeners()
+            }
+            _ => false,
+        };
         let prev = self.focus;
         self.track_mods(ev);
         let tap = self.track_alt(ev);
@@ -1281,7 +1367,7 @@ impl<Msg: 'static> Ui<Msg> {
             Some(r) => r,
             None => self.event_tree(ev),
         };
-        let r = r | (tap && self.shortcut("Alt", Modifiers::default()));
+        let r = r | light_dirty | (tap && self.shortcut("Alt", Modifiers::default()));
         self.notify_focus(prev);
         let changed = self.apply_queue();
         if key_down {

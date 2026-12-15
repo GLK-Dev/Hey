@@ -11,7 +11,10 @@ pub mod image;
 pub mod list;
 pub mod renderer;
 
-pub use cmd::{BlendMode, Border, DrawCmd, Glyph, GlyphRun, ImageId, MaterialQuality, OpticalMaterial, Shadow, Transform2D};
+pub use cmd::{
+    BlendMode, Border, DrawCmd, Glyph, GlyphRun, ImageId, MaterialQuality, MaterialShape, MeshGradient, MeshPoint, OpticalMaterial, Shadow,
+    Transform2D,
+};
 pub use image::{Image, ImageStore};
 pub use list::{CmdCounts, DisplayList, ListError};
 pub use renderer::{UiRenderer, Viewport};
