@@ -252,6 +252,45 @@ impl LayoutTree {
         self.tree.get(id).map(|n| n.rect).unwrap_or_default()
     }
 
+    /// Inner content-box rectangle of `id` (its border-box [`rect`](Self::rect) deflated by `padding`).
+    pub fn content_box(&self, id: NodeId) -> Rect {
+        match self.tree.get(id) {
+            Some(n) => n.rect.deflate(n.style.padding),
+            None => Rect::default(),
+        }
+    }
+
+    /// Measured inner [`crate::ContainerSize`] available to `id` from its enclosing parent pane
+    /// (independent of `id`'s own auto-sized children so container queries never oscillate).
+    pub fn enclosing_container_size(&self, id: NodeId) -> crate::ContainerSize {
+        let Some(n) = self.tree.get(id) else {
+            return crate::ContainerSize::default();
+        };
+        let own_inner = n.rect.deflate(n.style.padding);
+        let parent_id = self.tree.parent(id);
+        let parent_kind = parent_id.and_then(|p| self.tree.get(p)).map(|pn| pn.style.kind);
+        let parent_inner = parent_id.map(|p| self.content_box(p)).unwrap_or(own_inner);
+
+        let pad_w = n.style.padding.left + n.style.padding.right;
+        let pad_h = n.style.padding.top + n.style.padding.bottom;
+        let mar_w = n.style.margin.left + n.style.margin.right;
+        let mar_h = n.style.margin.top + n.style.margin.bottom;
+
+        let width = match n.style.width {
+            crate::Dim::Px(px) => (px - pad_w).max(0.0),
+            crate::Dim::Auto if n.style.grow > 0.0 && parent_kind == Some(crate::Kind::Flex(crate::Axis::Row)) => own_inner.w.max(0.0),
+            crate::Dim::Auto => (parent_inner.w - mar_w - pad_w).max(0.0),
+        };
+
+        let height = match n.style.height {
+            crate::Dim::Px(px) => (px - pad_h).max(0.0),
+            crate::Dim::Auto if n.style.grow > 0.0 && parent_kind == Some(crate::Kind::Flex(crate::Axis::Column)) => own_inner.h.max(0.0),
+            crate::Dim::Auto => (parent_inner.h - mar_h - pad_h).max(0.0),
+        };
+
+        crate::ContainerSize::new(width.round(), height.round())
+    }
+
     /// Children of a node, in order.
     pub fn children(&self, id: NodeId) -> &[NodeId] {
         self.tree.children(id)

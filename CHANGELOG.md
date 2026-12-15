@@ -4,6 +4,14 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-16
+
+### Added
+- **Component-Level Container Queries (`0.3.6`)**: `ContainerSize`, `LayoutTree::content_box`, and `LayoutTree::enclosing_container_size` in `hey-layout`, plus `View::container_query(key, style, |cs| ...)` in `hey-widgets`. Resolves responsive child trees from the measured inner logical dimensions of the enclosing parent pane (such as a resized `Splitter` or `Dock` panel) in the same layout pass without a 1-frame lag or auto-size oscillation.
+- **Declarative Scroll-Driven Timelines (`0.3.6`)**: `ScrollTimeline`, `ViewTimeline` (`Cover`, `Enter`, `Contain`, `Exit`), `View::scroll_timeline`, `View::view_timeline`, `VariableAxis::on_timeline`, and `Env::timeline_progress` / `Env::timeline_axis`. Deterministically binds `Transform2D` (scale, parallax, rotation), `PushLayer` opacity, `DrawCmd::Material` / `MaterialGroup` blur & refraction, and OpenType variation axes to normalized scroll or viewport-intersection progress without `Msg` round-trips.
+- **Collision-Aware Anchor Positioning (`0.3.6`)**: `Anchor`, `AnchorTarget`, `AnchorPlacement`, `AnchorSide`, `ArrowTether`, `ResolvedAnchor`, `Overlays::open_anchored`, `Ui::open_anchored_overlay`, and `Tooltip::show_anchored`. Runs an RTL-aware `flip -> shift -> arrow-tether` solver bounded by the root viewport intersected with enclosing scroll/clip rectangles.
+- **Exit Morphing & Cascade Stagger (`0.3.6`)**: `View::morph_exit` / `morph_exit_scale`, `Stagger::ms(dt)`, `View::stagger`, and `View::morph_delay_ms`. Retains departing keyed subtrees in a non-interactive ghost layer (`PushLayer` + centered `PushTransform` scale) until their exit spring settles (`!ui.animating()`), and cascades mount/reorder spring delays across lists and grids (bypassed automatically under `prefers-reduced-motion`).
+
 ## [0.3.5] - 2026-12-15
 
 ### Added

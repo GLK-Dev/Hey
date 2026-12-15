@@ -1,6 +1,6 @@
 # Roadmap
 
-Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0, 0.2.1, 0.3.0 (2026-12-02), 0.3.4 (2026-12-14) and 0.3.5 (2026-12-15). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
+Phases 0-9 are closed and Phase 10 is mostly done (see `DEVELOPMENT_PLAN.md`). Shipped: 0.1.0 (2026-11-27), 0.2.0, 0.2.1, 0.3.0 (2026-12-02), 0.3.4 (2026-12-14), 0.3.5 (2026-12-15) and 0.3.6 (2026-12-16). This document orders the remaining work into releases; see "Release plan after 0.2.1" below. Section titles that name a version predate the releases and say where their items went. Versions follow `API_POLICY.md`: a breaking change bumps `0.y`.
 
 ## Measured targets (Windows, release, `examples/counter`)
 
@@ -17,7 +17,7 @@ Linux (WSL2 Ubuntu with WSLg, Ryzen 9 5950X, release, `examples/counter`): first
 
 Open measurement gaps: macOS numbers and Linux on real hardware. Measure with the `hey-shell/profiling` feature: the shell logs `first_frame_ms` once.
 
-## Current status (0.3.5, 2026-12-15)
+## Current status (0.3.6, 2026-12-16)
 
 0.2.0 shipped everything in the widgets and input, text and differentiators sections below, plus most platform items: selection animation, `Toast`, theme highlight effects, colour emoji, docking, replay and time travel. 0.2.1 fixed a lint on Rust 1.100. 0.3.0 added Linux high contrast and reduced motion queries, the first-frame marker, CI doc and package gates and the release workflow. 0.3.4 shipped the desktop widget suite (`0.3.1`), 100k-row virtualization and CPU 64 px tile damage tracking (`0.3.2`), roving tab index and live-region status nodes (`0.3.3`), `#![forbid(unsafe_code)]`, geometry sanitization, `PushLayer` / `PushTransform`, full Oklab/layer layout morphing, 3-channel MSDF & spring variable typography, RTL polish, and pointer-draggable dock tabs (`0.3.4`); manual OS and screen-reader QA items remain open. Releases `0.3.5`–`0.3.9` form an additive innovation bridge (fluid optical fusion, mesh gradients, container queries, scroll-driven timelines, vector state-machine icons, procedural audio synth, `View::memo`, `NodeGraph`, streaming `A2UI` and Live DevTools Studio) leading into the `0.4.0` touch and pen input model.
 
@@ -196,10 +196,10 @@ Acceptance: CPU↔GPU parity tests pass for `GlassCluster` smooth-union merging 
 
 Goal: declarative component-level responsiveness, scroll-linked motion, collision-free floating popovers, and exit/stagger choreography without manual coordinate math in `Model`.
 
-- [ ] Component-level Container Queries (`View::container_query` in `hey-layout` and `hey-widgets`): rebuild or switch a component's view structure from the measured logical width/height of its *enclosing parent pane* (such as a resized `Splitter` or `Dock` panel) rather than the root window size.
-- [ ] Declarative Scroll-Driven Timelines (`ScrollTimeline` and `ViewTimeline`): bind `Transform2D` (scale, parallax), `PushLayer` opacity, `Material` blur/refraction, and `VariableAxis` typography directly to normalized scroll progress `0.0..=1.0` or viewport entry/exit progress, deterministically and without `Msg` round-trips.
-- [ ] Collision-aware Anchor Positioning (`Anchor` in `Overlays`): tether popovers, hovercards, inline completion menus, and contextual toolbars to any target `Key` or `NodeId` (`BottomStart`, `TopCenter`, `TrailingStart`, etc.) with an automatic `flip -> shift -> arrow-tether` collision solver bounded by viewport and scroll-clip rects.
-- [ ] Exit morphing and cascade stagger (`View::morph_exit` and `Stagger` in `hey-widgets`): retain departing keyed subtrees in a non-interactive ghost layer until their exit spring (`scale + opacity`) settles, and support index-based spring stagger (`Stagger::ms(dt)`) on mounting or reordering lists and grids.
+- [x] Component-level Container Queries (`View::container_query` in `hey-layout` and `hey-widgets`): rebuild or switch a component's view structure from the measured logical width/height of its *enclosing parent pane* (such as a resized `Splitter` or `Dock` panel) rather than the root window size.
+- [x] Declarative Scroll-Driven Timelines (`ScrollTimeline` and `ViewTimeline`): bind `Transform2D` (scale, parallax), `PushLayer` opacity, `Material` blur/refraction, and `VariableAxis` typography directly to normalized scroll progress `0.0..=1.0` or viewport entry/exit progress, deterministically and without `Msg` round-trips.
+- [x] Collision-aware Anchor Positioning (`Anchor` in `Overlays`): tether popovers, hovercards, inline completion menus, and contextual toolbars to any target `Key` or `NodeId` (`BottomStart`, `TopCenter`, `TrailingStart`, etc.) with an automatic `flip -> shift -> arrow-tether` collision solver bounded by viewport and scroll-clip rects.
+- [x] Exit morphing and cascade stagger (`View::morph_exit` and `Stagger` in `hey-widgets`): retain departing keyed subtrees in a non-interactive ghost layer until their exit spring (`scale + opacity`) settles, and support index-based spring stagger (`Stagger::ms(dt)`) on mounting or reordering lists and grids.
 
 Acceptance: headless `Harness` tests verify container-query layout switching inside a `Splitter`, scroll-timeline progress determinism, anchor flip/shift at all four viewport edges, and smooth exit/stagger settling (`!ui.animating()`).
 

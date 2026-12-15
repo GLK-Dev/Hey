@@ -35,6 +35,8 @@ pub struct VariableAxis {
     pub press: Option<f32>,
     /// Axis delta added per `1000.0` logical px/s of [`Env::scroll_speed`].
     pub scroll_per_1000_px_s: f32,
+    /// Optional `(from, to)` value range driven directly by an enclosing [`crate::ScrollTimeline`] or [`crate::ViewTimeline`].
+    pub timeline_range: Option<(f32, f32)>,
     /// Optional clamp range `(min, max)` applied to scroll-modulated targets.
     pub clamp_range: Option<(f32, f32)>,
     /// Spring parameters driving transitions between targets.
@@ -44,7 +46,16 @@ pub struct VariableAxis {
 impl VariableAxis {
     /// Creates a spring binding on OpenType `tag` resting at `rest`.
     pub const fn new(tag: [u8; 4], rest: f32) -> Self {
-        Self { tag, rest, hover: None, press: None, scroll_per_1000_px_s: 0.0, clamp_range: None, spring: Spring::DEFAULT }
+        Self {
+            tag,
+            rest,
+            hover: None,
+            press: None,
+            scroll_per_1000_px_s: 0.0,
+            timeline_range: None,
+            clamp_range: None,
+            spring: Spring::DEFAULT,
+        }
     }
 
     /// Binds the weight axis (`wght`, typically `100.0..=900.0`).
@@ -85,6 +96,12 @@ impl VariableAxis {
         self
     }
 
+    /// Binds this axis directly to an enclosing [`crate::ScrollTimeline`] or [`crate::ViewTimeline`] across `from..=to`.
+    pub const fn on_timeline(mut self, from: f32, to: f32) -> Self {
+        self.timeline_range = Some((from, to));
+        self
+    }
+
     /// Clamps the computed target into `min..=max`.
     pub const fn clamp(mut self, min: f32, max: f32) -> Self {
         self.clamp_range = Some((min, max));
@@ -120,6 +137,9 @@ impl VariableAxis {
         if let Some(p) = self.press {
             best = best.max(p);
         }
+        if let Some((a, b)) = self.timeline_range {
+            best = best.max(a).max(b);
+        }
         if self.scroll_per_1000_px_s > 0.0 {
             let extra = best + self.scroll_per_1000_px_s * 1.5;
             best = match self.clamp_range {
@@ -138,6 +158,7 @@ impl Hash for VariableAxis {
         self.hover.map(f32::to_bits).hash(state);
         self.press.map(f32::to_bits).hash(state);
         self.scroll_per_1000_px_s.to_bits().hash(state);
+        self.timeline_range.map(|(a, b)| (a.to_bits(), b.to_bits())).hash(state);
         self.clamp_range.map(|(a, b)| (a.to_bits(), b.to_bits())).hash(state);
         self.spring.stiffness.to_bits().hash(state);
         self.spring.damping.to_bits().hash(state);
@@ -148,6 +169,7 @@ impl Hash for VariableAxis {
 #[derive(Clone)]
 struct VarRuntime {
     motions: Vec<([u8; 4], Motion<f32>)>,
+    timeline_driven: Vec<bool>,
     last_clock_ms: Option<f64>,
     last_state: WidgetState,
 }
@@ -166,14 +188,19 @@ pub struct VariableLabel {
 impl VariableLabel {
     /// Creates a [`VariableLabel`] specification with `axes`.
     pub fn new(text: impl Into<String>, axes: Vec<VariableAxis>) -> Self {
-        let motions = axes.iter().map(|ax| (ax.tag, Motion::new(ax.rest).with_spring(ax.spring).with_rest(0.25, 2.0))).collect();
+        let motions: Vec<_> = axes.iter().map(|ax| (ax.tag, Motion::new(ax.rest).with_spring(ax.spring).with_rest(0.25, 2.0))).collect();
         Self {
             text: text.into(),
             size_px: None,
             color: None,
             wrap: false,
             axes,
-            runtime: RefCell::new(VarRuntime { motions, last_clock_ms: None, last_state: WidgetState::NORMAL }),
+            runtime: RefCell::new(VarRuntime {
+                timeline_driven: vec![false; motions.len()],
+                motions,
+                last_clock_ms: None,
+                last_state: WidgetState::NORMAL,
+            }),
         }
     }
 
@@ -251,20 +278,37 @@ impl VariableLabel {
         let reduced = env.theme.fast_ms <= 0.0;
         let speed = env.scroll_speed();
 
-        let mut out = Vec::with_capacity(self.axes.len());
+        let tl_prog = env.timeline_progress();
+        let mut out = Vec::with_capacity(self.axes.len() + 2);
+        let VarRuntime { ref mut motions, ref mut timeline_driven, .. } = *rt;
+        if timeline_driven.len() < self.axes.len() {
+            timeline_driven.resize(self.axes.len(), false);
+        }
         for (idx, ax) in self.axes.iter().enumerate() {
-            let target = ax.target_for(state, speed, reduced);
-            if let Some((_, m)) = rt.motions.get_mut(idx) {
+            let tl_val = env.timeline_axis(ax.tag).or_else(|| ax.timeline_range.zip(tl_prog).map(|((a, b), t)| a + (b - a) * t));
+            if let Some((_, m)) = motions.get_mut(idx) {
                 m.spring = ax.spring;
-                if reduced {
-                    m.jump(target);
+                if let Some(v) = tl_val {
+                    timeline_driven[idx] = true;
+                    m.jump(v);
                 } else {
-                    m.set_target(target);
-                    if dt_ms > 0.0 {
-                        m.tick(dt_ms);
+                    timeline_driven[idx] = false;
+                    let target = ax.target_for(state, speed, reduced);
+                    if reduced {
+                        m.jump(target);
+                    } else {
+                        m.set_target(target);
+                        if dt_ms > 0.0 {
+                            m.tick(dt_ms);
+                        }
                     }
                 }
                 out.push(FontVariation::new(ax.tag, m.value()));
+            }
+        }
+        for (tag, val) in env.timeline_axes() {
+            if !out.iter().any(|fv| fv.tag == tag) {
+                out.push(FontVariation::new(tag, val));
             }
         }
         out
@@ -294,6 +338,9 @@ impl<Msg> Widget<Msg> for VariableLabel {
         let rt = self.runtime.borrow();
         let speed = env.scroll_speed();
         self.axes.iter().enumerate().any(|(i, ax)| {
+            if rt.timeline_driven.get(i).copied().unwrap_or(false) {
+                return false;
+            }
             let target = ax.target_for(rt.last_state, speed, false);
             rt.motions.get(i).is_some_and(|(_, m)| !m.is_settled() || (m.target() - target).abs() > 0.25)
         })

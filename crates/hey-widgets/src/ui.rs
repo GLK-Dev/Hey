@@ -1,10 +1,13 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
 use crate::a11y::{A11y, A11yAction, A11yNode, A11yTree};
+use crate::anchor::{Anchor, AnchorTarget, ResolvedAnchor};
 use crate::scrollbar::{self, Bar};
+use crate::timeline::{TimelineBinding, TimelineEffects, ViewTimeline};
+use crate::view::{Stagger, View};
 use hey_core::{Callback, Key, Modifiers, MouseButton, MsgSink, NodeId, Point, Rect, Size, UiEvent};
-use hey_draw::{Border, DisplayList, DrawCmd, Shadow};
-use hey_layout::{Direction, LayoutTree, Style};
+use hey_draw::{Border, DisplayList, DrawCmd, Shadow, Transform2D};
+use hey_layout::{Axis, ContainerSize, Direction, LayoutTree, Style};
 use hey_motion::{Motion, Scroller};
 use hey_style::{FocusStyle, Highlight, HoverStyle, Theme, Transition, WidgetState};
 use hey_text::{FontId, Fonts};
@@ -45,6 +48,10 @@ pub struct Env {
     light_rig: Cell<LightRig>,
     /// Low-power / battery-saver mode disabling ambient spatial lighting and heavy optical effects.
     eco_mode: Cell<bool>,
+    /// Active normalized progress `0.0..=1.0` of an enclosing [`crate::ScrollTimeline`] or [`crate::ViewTimeline`].
+    timeline_progress: Cell<Option<f32>>,
+    /// Active OpenType variation axis overrides driven by an enclosing timeline.
+    timeline_axes: RefCell<Vec<([u8; 4], f32)>>,
     /// Shared per-UI drag state for interactive dock tab strips (`dock_view_interactive`).
     pub(crate) dock_drag: RefCell<crate::dock::DockDragBoard>,
 }
@@ -104,6 +111,21 @@ impl Env {
     /// Instantaneous scroll speed in logical pixels per second of the enclosing scroll container.
     pub fn scroll_speed(&self) -> f32 {
         self.scroll_speed.get()
+    }
+
+    /// Normalized progress `0.0..=1.0` of the nearest active [`crate::ScrollTimeline`] or
+    /// [`crate::ViewTimeline`] enclosing the node currently being painted.
+    pub fn timeline_progress(&self) -> Option<f32> {
+        self.timeline_progress.get()
+    }
+
+    /// Active OpenType axis value bound to `tag` by an enclosing scroll/view timeline, if any.
+    pub fn timeline_axis(&self, tag: [u8; 4]) -> Option<f32> {
+        self.timeline_axes.borrow().iter().rev().find(|(t, _)| *t == tag).map(|(_, v)| *v)
+    }
+
+    pub(crate) fn timeline_axes(&self) -> Vec<([u8; 4], f32)> {
+        self.timeline_axes.borrow().clone()
     }
 
     /// True if the current node (or root UI) runs right to left.
@@ -259,6 +281,35 @@ struct Overlay<Msg> {
     kind: OverlayKind,
     hover: bool,
     pressed: bool,
+    anchor: Option<(Size, Anchor)>,
+    resolved_anchor: Option<ResolvedAnchor>,
+}
+
+pub(crate) type BuildQuery<Msg> = Rc<dyn Fn(ContainerSize) -> Vec<View<Msg>>>;
+
+pub(crate) struct ContainerQueryEntry<Msg> {
+    pub(crate) build: BuildQuery<Msg>,
+    pub(crate) stagger: Option<Stagger>,
+    pub(crate) last_size: Option<ContainerSize>,
+}
+
+struct ExitingGhost {
+    key: Key,
+    base_rect: Rect,
+    cmds: Vec<DrawCmd>,
+    scale: Motion<f32>,
+    opacity: Motion<f32>,
+}
+
+impl ExitingGhost {
+    fn tick(&mut self, dt_ms: f32) {
+        self.scale.tick(dt_ms);
+        self.opacity.tick(dt_ms);
+    }
+
+    fn is_done(&self) -> bool {
+        (self.scale.is_settled() && self.opacity.is_settled()) || self.opacity.value() <= 0.004
+    }
 }
 
 struct Queue<Msg> {
@@ -285,7 +336,34 @@ impl<Msg> Overlays<Msg> {
         let mut q = self.0.borrow_mut();
         let id = OverlayId(q.next);
         q.next += 1;
-        q.open.push(Overlay { id, widget: Box::new(widget), rect, kind, hover: false, pressed: false });
+        q.open.push(Overlay {
+            id,
+            widget: Box::new(widget),
+            rect,
+            kind,
+            hover: false,
+            pressed: false,
+            anchor: None,
+            resolved_anchor: None,
+        });
+        id
+    }
+
+    /// Queues a collision-aware anchored overlay of `size` tethered by `anchor` (`flip -> shift -> arrow`).
+    pub fn open_anchored(&self, size: Size, anchor: Anchor, widget: impl Widget<Msg> + 'static, kind: OverlayKind) -> OverlayId {
+        let mut q = self.0.borrow_mut();
+        let id = OverlayId(q.next);
+        q.next += 1;
+        q.open.push(Overlay {
+            id,
+            widget: Box::new(widget),
+            rect: Rect::new(0.0, 0.0, size.w.max(0.0), size.h.max(0.0)),
+            kind,
+            hover: false,
+            pressed: false,
+            anchor: Some((size, anchor)),
+            resolved_anchor: None,
+        });
         id
     }
     /// Queues closing overlay `id`.
@@ -340,10 +418,16 @@ pub struct Ui<Msg> {
     smooth_scroll: bool,
     /// Running smooth scrolls per container: horizontal and vertical axis.
     scrolls: HashMap<NodeId, (Scroller, Scroller)>,
+    /// Component-level responsive container queries (`View::container_query`).
+    pub(crate) container_queries: HashMap<NodeId, ContainerQueryEntry<Msg>>,
+    /// Declarative scroll-driven and viewport intersection timelines (`ScrollTimeline`, `ViewTimeline`).
+    timelines: HashMap<NodeId, TimelineBinding>,
     /// Nodes whose subtree morphs across layout and visual changes (see [`crate::View::morph`]).
     morph_nodes: HashMap<NodeId, MorphSpec>,
     /// Spring state of every morphing key (position, size, chamfer, Oklab colour, and group opacity).
     morphs: HashMap<Key, MorphState>,
+    /// Non-interactive departing subtrees animating their exit spring (`View::morph_exit`).
+    exiting_ghosts: Vec<ExitingGhost>,
     /// Decaying scroll speed impulses (logical px/s) from immediate wheel / scrollbar drags per scroll container.
     scroll_impulses: HashMap<NodeId, f32>,
     /// Display-list inspector; `None` (the default) costs nothing.
@@ -384,11 +468,13 @@ pub struct FrameStats {
 pub(crate) struct MorphSpec {
     pub(crate) target_opacity: f32,
     pub(crate) enter_opacity: Option<f32>,
+    pub(crate) exit_scale: Option<f32>,
+    pub(crate) delay_ms: f32,
 }
 
 impl Default for MorphSpec {
     fn default() -> Self {
-        Self { target_opacity: 1.0, enter_opacity: None }
+        Self { target_opacity: 1.0, enter_opacity: None, exit_scale: None, delay_ms: 0.0 }
     }
 }
 
@@ -399,23 +485,39 @@ struct MorphState {
     chamfer: Option<Motion<f32>>,
     color: Option<Motion<hey_core::Oklab>>,
     opacity: Motion<f32>,
+    delay_left_ms: f32,
+    exit_scale: Option<f32>,
+    last_rect: Rect,
+    last_cmds: Vec<DrawCmd>,
 }
 
 impl MorphState {
     fn tick(&mut self, dt_ms: f32) {
-        self.origin.tick(dt_ms);
-        self.size.tick(dt_ms);
+        let rem = if self.delay_left_ms > 0.0 {
+            if dt_ms <= self.delay_left_ms {
+                self.delay_left_ms -= dt_ms;
+                return;
+            }
+            let r = dt_ms - self.delay_left_ms;
+            self.delay_left_ms = 0.0;
+            r
+        } else {
+            dt_ms
+        };
+        self.origin.tick(rem);
+        self.size.tick(rem);
         if let Some(c) = &mut self.chamfer {
-            c.tick(dt_ms);
+            c.tick(rem);
         }
         if let Some(col) = &mut self.color {
-            col.tick(dt_ms);
+            col.tick(rem);
         }
-        self.opacity.tick(dt_ms);
+        self.opacity.tick(rem);
     }
 
     fn is_settled(&self) -> bool {
-        self.origin.is_settled()
+        self.delay_left_ms <= 0.0
+            && self.origin.is_settled()
             && self.size.is_settled()
             && self.chamfer.as_ref().is_none_or(Motion::is_settled)
             && self.color.as_ref().is_none_or(Motion::is_settled)
@@ -457,6 +559,8 @@ impl<Msg: 'static> Ui<Msg> {
                 scroll_speed: Cell::new(0.0),
                 light_rig: Cell::new(LightRig::default()),
                 eco_mode: Cell::new(false),
+                timeline_progress: Cell::new(None),
+                timeline_axes: RefCell::new(Vec::new()),
                 dock_drag: RefCell::default(),
             }),
             sink,
@@ -477,8 +581,11 @@ impl<Msg: 'static> Ui<Msg> {
             fades: HashMap::new(),
             smooth_scroll: false,
             scrolls: HashMap::new(),
+            container_queries: HashMap::new(),
+            timelines: HashMap::new(),
             morph_nodes: HashMap::new(),
             morphs: HashMap::new(),
+            exiting_ghosts: Vec::new(),
             scroll_impulses: HashMap::new(),
             inspector: None,
             note: None,
@@ -520,6 +627,8 @@ impl<Msg: 'static> Ui<Msg> {
             scroll_speed: Cell::new(0.0),
             light_rig: Cell::new(self.env.light_rig.get()),
             eco_mode: Cell::new(self.env.eco_mode.get()),
+            timeline_progress: Cell::new(None),
+            timeline_axes: RefCell::new(Vec::new()),
             dock_drag: RefCell::new(self.env.dock_drag.take()),
         });
     }
@@ -590,6 +699,38 @@ impl<Msg: 'static> Ui<Msg> {
         let id = self.queue.open(rect, widget, kind);
         self.apply_queue();
         id
+    }
+
+    /// Opens a collision-aware anchored overlay of `size` tethered to `anchor` (`flip -> shift -> arrow-tether`).
+    pub fn open_anchored_overlay(
+        &mut self,
+        size: Size,
+        anchor: Anchor,
+        widget: impl Widget<Msg> + 'static,
+        kind: OverlayKind,
+    ) -> OverlayId {
+        let id = self.queue.open_anchored(size, anchor, widget, kind);
+        self.apply_queue();
+        let vp = self.queue.viewport();
+        if vp.w > 0.0 && vp.h > 0.0 {
+            self.resolve_overlay_anchors(vp);
+        }
+        id
+    }
+
+    /// Current logical rectangle of open overlay `id`.
+    pub fn overlay_rect(&self, id: OverlayId) -> Option<Rect> {
+        self.overlays.iter().find(|o| o.id == id).map(|o| o.rect)
+    }
+
+    /// Last collision-solved [`ResolvedAnchor`] state of anchored overlay `id`.
+    pub fn overlay_anchor_state(&self, id: OverlayId) -> Option<ResolvedAnchor> {
+        self.overlays.iter().find(|o| o.id == id).and_then(|o| o.resolved_anchor)
+    }
+
+    /// Number of non-interactive departing subtrees currently finishing their [`crate::View::morph_exit`] spring.
+    pub fn exiting_ghost_count(&self) -> usize {
+        self.exiting_ghosts.len()
     }
 
     /// Closes overlay `id`.
@@ -1052,6 +1193,8 @@ impl<Msg: 'static> Ui<Msg> {
             self.nodes.remove(n);
             self.keys.remove(n);
             self.morph_nodes.remove(n);
+            self.container_queries.remove(n);
+            self.timelines.remove(n);
             if self.hover == Some(*n) {
                 self.hover = None;
             }
@@ -1101,8 +1244,13 @@ impl<Msg: 'static> Ui<Msg> {
             m.tick(dt_ms);
         }
         if self.env.theme.fast_ms <= 0.0 {
+            self.exiting_ghosts.clear();
             self.scroll_impulses.clear();
         } else {
+            for g in &mut self.exiting_ghosts {
+                g.tick(dt_ms);
+            }
+            self.exiting_ghosts.retain(|g| !g.is_done());
             let decay = (-dt_ms.max(0.0) / 110.0).exp();
             self.scroll_impulses.retain(|_, v| {
                 *v *= decay;
@@ -1142,6 +1290,7 @@ impl<Msg: 'static> Ui<Msg> {
             || !self.fades.is_empty()
             || !self.scrolls.is_empty()
             || !self.scroll_impulses.is_empty()
+            || !self.exiting_ghosts.is_empty()
             || self.morphs.values().any(|m| !m.is_settled())
             || self.nodes.iter().any(|(&id, n)| {
                 let prev = self.push_node_env(id);
@@ -1187,6 +1336,155 @@ impl<Msg: 'static> Ui<Msg> {
         }
     }
 
+    pub(crate) fn set_timeline_binding(&mut self, id: NodeId, binding: Option<TimelineBinding>) {
+        match binding {
+            Some(b) => {
+                self.timelines.insert(id, b);
+            }
+            None => {
+                self.timelines.remove(&id);
+            }
+        }
+    }
+
+    fn resolve_container_queries(&mut self, viewport: Size) {
+        if self.container_queries.is_empty() {
+            return;
+        }
+        for _ in 0..4 {
+            let mut order = Vec::new();
+            let mut stack = vec![self.tree.root()];
+            while let Some(id) = stack.pop() {
+                if let Some(entry) = self.container_queries.get(&id) {
+                    let actual = self.tree.enclosing_container_size(id);
+                    if entry.last_size != Some(actual) {
+                        order.push((id, actual, entry.build.clone(), entry.stagger));
+                    }
+                }
+                stack.extend(self.tree.children(id).iter().rev().copied());
+            }
+            if order.is_empty() {
+                break;
+            }
+            for (id, actual, build, stagger) in order {
+                if let Some(entry) = self.container_queries.get_mut(&id) {
+                    entry.last_size = Some(actual);
+                } else {
+                    continue;
+                }
+                let raw = build(actual);
+                let children = match stagger {
+                    Some(s) => s.apply(raw),
+                    None => raw,
+                };
+                self.reconcile(id, children);
+            }
+            self.tree.compute(viewport);
+        }
+    }
+
+    fn eval_timeline(&self, id: NodeId, viewport: Size) -> Option<(f32, TimelineEffects)> {
+        let binding = self.timelines.get(&id)?;
+        match binding {
+            TimelineBinding::Scroll(st) => {
+                let src = match &st.source_key {
+                    Some(k) => self.node_by_key(k),
+                    None => {
+                        let mut cur = self.tree.parent(id);
+                        let mut found = None;
+                        while let Some(a) = cur {
+                            let is_scroll = self.tree.style(a).is_some_and(|s| match st.axis {
+                                Axis::Column => s.scroll_y,
+                                Axis::Row => s.scroll_x,
+                            });
+                            if is_scroll {
+                                found = Some(a);
+                                break;
+                            }
+                            cur = self.tree.parent(a);
+                        }
+                        found
+                    }
+                };
+                let raw = match src {
+                    Some(sid) => {
+                        let sc = self.tree.scroll(sid);
+                        let mx = self.tree.max_scroll(sid);
+                        match st.axis {
+                            Axis::Column => {
+                                if mx.y > 0.0 {
+                                    sc.y / mx.y
+                                } else {
+                                    0.0
+                                }
+                            }
+                            Axis::Row => {
+                                if mx.x > 0.0 {
+                                    sc.x / mx.x
+                                } else {
+                                    0.0
+                                }
+                            }
+                        }
+                    }
+                    None => 0.0,
+                };
+                Some((st.effects.map_progress(raw), st.effects.clone()))
+            }
+            TimelineBinding::View(vt) => {
+                let mut cur = self.tree.parent(id);
+                let mut scrollport = Rect::new(0.0, 0.0, viewport.w, viewport.h);
+                while let Some(a) = cur {
+                    if self.tree.style(a).is_some_and(|s| s.clip || s.scroll_x || s.scroll_y) {
+                        scrollport = self.tree.content_box(a);
+                        break;
+                    }
+                    cur = self.tree.parent(a);
+                }
+                let raw = ViewTimeline::compute_raw_progress(vt.phase, vt.axis, self.tree.rect(id), scrollport);
+                Some((vt.effects.map_progress(raw), vt.effects.clone()))
+            }
+        }
+    }
+
+    fn resolve_overlay_anchors(&mut self, viewport: Size) {
+        if self.overlays.iter().all(|o| o.anchor.is_none()) {
+            return;
+        }
+        let vp_rect = Rect::new(0.0, 0.0, viewport.w.max(0.0), viewport.h.max(0.0));
+        let key_lookup: Vec<(Key, NodeId)> = self.keys.iter().map(|(&id, (k, _))| (k.clone(), id)).collect();
+        for o in &mut self.overlays {
+            let Some((popup_size, ref anchor)) = o.anchor else {
+                continue;
+            };
+            let (target_rect, target_node) = match &anchor.target {
+                AnchorTarget::Key(k) => match key_lookup.iter().find(|(ck, _)| ck == k) {
+                    Some(&(_, nid)) => (self.tree.rect(nid), Some(nid)),
+                    None => (Rect::default(), None),
+                },
+                AnchorTarget::Node(nid) => (self.tree.rect(*nid), Some(*nid)),
+                AnchorTarget::Rect(r) => (*r, None),
+            };
+            let mut boundary = vp_rect;
+            let mut cur = target_node.and_then(|nid| self.tree.parent(nid));
+            while let Some(a) = cur {
+                if self.tree.style(a).is_some_and(|s| s.clip || s.scroll_x || s.scroll_y) {
+                    let cb = self.tree.content_box(a);
+                    let x0 = boundary.x.max(cb.x);
+                    let y0 = boundary.y.max(cb.y);
+                    let x1 = boundary.right().min(cb.right());
+                    let y1 = boundary.bottom().min(cb.bottom());
+                    boundary = Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
+                }
+                cur = self.tree.parent(a);
+            }
+            let rtl = target_node.map_or_else(|| self.env.rtl(), |nid| self.tree.direction_of(nid).is_rtl());
+            let solved = anchor.solve(popup_size, target_rect, boundary, rtl);
+            o.rect = solved.rect;
+            o.resolved_anchor = Some(solved);
+        }
+    }
+
     /// Position of a node in content coordinates: its layout origin with the scroll offsets of its ancestors
     /// added back, so scrolling a container does not look like a layout move.
     fn content_origin(&self, id: NodeId) -> Point {
@@ -1215,22 +1513,52 @@ impl<Msg: 'static> Ui<Msg> {
         let size = rect.size();
         let reduced = self.env.theme.fast_ms <= 0.0;
 
+        self.exiting_ghosts.retain(|g| g.key != key);
         let st = match self.morphs.entry(key.clone()) {
             std::collections::hash_map::Entry::Vacant(v) => {
                 let init_op = if reduced { spec.target_opacity } else { spec.enter_opacity.unwrap_or(spec.target_opacity) };
                 let mut opacity = Motion::new(init_op).with_rest(0.002, 0.02);
+                let mut init_origin = origin;
                 if !reduced {
                     opacity.set_target(spec.target_opacity);
+                    if spec.delay_ms > 0.0 {
+                        init_origin.y += 8.0;
+                    }
                 }
-                v.insert(MorphState { origin: Motion::new(origin), size: Motion::new(size), chamfer: None, color: None, opacity })
+                let mut origin_m = Motion::new(init_origin);
+                if !reduced && spec.delay_ms > 0.0 {
+                    origin_m.set_target(origin);
+                }
+                v.insert(MorphState {
+                    origin: origin_m,
+                    size: Motion::new(size),
+                    chamfer: None,
+                    color: None,
+                    opacity,
+                    delay_left_ms: if reduced { 0.0 } else { spec.delay_ms },
+                    exit_scale: spec.exit_scale,
+                    last_rect: rect,
+                    last_cmds: Vec::new(),
+                })
             }
             std::collections::hash_map::Entry::Occupied(o) => {
                 let st = o.into_mut();
+                st.exit_scale = spec.exit_scale;
                 if reduced {
+                    st.delay_left_ms = 0.0;
                     st.origin.jump(origin);
                     st.size.jump(size);
                     st.opacity.jump(spec.target_opacity);
                 } else {
+                    let prev_t = st.origin.target();
+                    let prev_s = st.size.target();
+                    let moved = (prev_t.x - origin.x).abs() > 0.5
+                        || (prev_t.y - origin.y).abs() > 0.5
+                        || (prev_s.w - size.w).abs() > 0.5
+                        || (prev_s.h - size.h).abs() > 0.5;
+                    if moved && spec.delay_ms > 0.0 && st.is_settled() {
+                        st.delay_left_ms = spec.delay_ms;
+                    }
                     st.origin.set_target(origin);
                     st.size.set_target(size);
                     st.opacity.set_target(spec.target_opacity);
@@ -1273,6 +1601,12 @@ impl<Msg: 'static> Ui<Msg> {
         };
         if morphed_rect != layout_rect || chamfer_override.is_some() || color_override.is_some() {
             out.morph_from(start, layout_rect, morphed_rect, chamfer_override, color_override);
+        }
+        if let Some(st) = self.morphs.get_mut(key) {
+            if st.exit_scale.is_some() {
+                st.last_rect = morphed_rect;
+                st.last_cmds = out.slice_from(start).to_vec();
+            }
         }
         if pop_layer {
             out.push(DrawCmd::PopLayer);
@@ -1664,12 +1998,27 @@ impl<Msg: 'static> Ui<Msg> {
             let _span = tracing::info_span!("layout").entered();
             let start = Instant::now();
             self.tree.compute(viewport);
+            self.resolve_container_queries(viewport);
             self.stats.layout = start.elapsed();
         }
         enum Step {
             Enter(NodeId),
             ClipLeave(NodeId),
-            MorphLeave { key: Key, start: usize, layout_rect: Rect, morphed_rect: Rect, pop_layer: bool },
+            MorphLeave {
+                key: Key,
+                start: usize,
+                layout_rect: Rect,
+                morphed_rect: Rect,
+                pop_layer: bool,
+            },
+            TimelineLeave {
+                start: usize,
+                pop_xf: bool,
+                pop_layer: bool,
+                blur_refract: (Option<f32>, Option<f32>),
+                prev_prog: Option<f32>,
+                prev_axes: Vec<([u8; 4], f32)>,
+            },
         }
         let mut out = DisplayList::new();
         let mut seen = HashSet::new();
@@ -1685,7 +2034,41 @@ impl<Msg: 'static> Ui<Msg> {
                     self.morph_finish(&key, start, layout_rect, morphed_rect, pop_layer, &mut out);
                     continue;
                 }
+                Step::TimelineLeave { start, pop_xf, pop_layer, blur_refract, prev_prog, prev_axes } => {
+                    out.modulate_materials_from(start, blur_refract.0, blur_refract.1);
+                    self.env.timeline_progress.set(prev_prog);
+                    *self.env.timeline_axes.borrow_mut() = prev_axes;
+                    if pop_xf {
+                        out.push(DrawCmd::PopTransform);
+                    }
+                    if pop_layer {
+                        out.push(DrawCmd::PopLayer);
+                    }
+                    continue;
+                }
             };
+            if let Some((t, fx)) = self.eval_timeline(id, viewport) {
+                let alpha = fx.eval_opacity(t);
+                let pop_layer = alpha < 0.999;
+                if pop_layer {
+                    out.push(DrawCmd::PushLayer { opacity: alpha, blend: hey_draw::BlendMode::Normal });
+                }
+                let xf = fx.eval_transform(t, self.tree.rect(id), self.env.theme.fast_ms <= 0.0);
+                if let Some(xf) = xf {
+                    out.push(DrawCmd::PushTransform(xf));
+                }
+                let prev_prog = self.env.timeline_progress.replace(Some(t));
+                let prev_axes = self.env.timeline_axes.borrow().clone();
+                self.env.timeline_axes.borrow_mut().extend(fx.eval_axes(t));
+                stack.push(Step::TimelineLeave {
+                    start: out.len(),
+                    pop_xf: xf.is_some(),
+                    pop_layer,
+                    blur_refract: fx.eval_material(t),
+                    prev_prog,
+                    prev_axes,
+                });
+            }
             if let Some((key, layout_rect, morphed_rect, alpha)) = self.morph_begin(id, &mut seen) {
                 let pop_layer = alpha < 0.999;
                 if pop_layer {
@@ -1734,7 +2117,53 @@ impl<Msg: 'static> Ui<Msg> {
             }
             stack.extend(self.tree.children(id).iter().rev().map(|&c| Step::Enter(c)));
         }
-        self.morphs.retain(|k, _| seen.contains(k));
+        let reduced = self.env.theme.fast_ms <= 0.0;
+        let mut departed = Vec::new();
+        self.morphs.retain(|k, st| {
+            if seen.contains(k) {
+                true
+            } else {
+                if !reduced {
+                    if let Some(target_scale) = st.exit_scale {
+                        let cur_op = st.opacity.value().clamp(0.0, 1.0);
+                        if cur_op > 0.005 && !st.last_cmds.is_empty() {
+                            let mut scale = Motion::new(1.0).with_rest(0.003, 0.02);
+                            scale.set_target(target_scale);
+                            let mut opacity = Motion::new(cur_op).with_rest(0.003, 0.02);
+                            opacity.set_target(0.0);
+                            departed.push(ExitingGhost {
+                                key: k.clone(),
+                                base_rect: st.last_rect,
+                                cmds: std::mem::take(&mut st.last_cmds),
+                                scale,
+                                opacity,
+                            });
+                        }
+                    }
+                }
+                false
+            }
+        });
+        self.exiting_ghosts.extend(departed);
+        if reduced {
+            self.exiting_ghosts.clear();
+        }
+        for g in &self.exiting_ghosts {
+            let alpha = g.opacity.value().clamp(0.0, 1.0);
+            if alpha <= 0.004 {
+                continue;
+            }
+            let s = g.scale.value().max(0.05);
+            let center = Point::new(g.base_rect.x + g.base_rect.w * 0.5, g.base_rect.y + g.base_rect.h * 0.5);
+            out.push(DrawCmd::PushLayer { opacity: alpha, blend: hey_draw::BlendMode::Normal });
+            out.push(DrawCmd::PushTransform(Transform2D::scale_around(s, s, center)));
+            for cmd in &g.cmds {
+                out.push(cmd.clone());
+            }
+            out.push(DrawCmd::PopTransform);
+            out.push(DrawCmd::PopLayer);
+        }
+
         self.shown.retain(|id, _| self.nodes.contains_key(id));
         self.fades.retain(|id, _| self.nodes.contains_key(id));
         let tree = &self.tree;
@@ -1742,8 +2171,12 @@ impl<Msg: 'static> Ui<Msg> {
         self.scroll_impulses.retain(|&id, _| tree.style(id).is_some());
         self.queue.0.borrow_mut().viewport = viewport;
         self.apply_queue();
+        self.resolve_overlay_anchors(viewport);
         let top = self.top_interactive();
         for (i, o) in self.overlays.iter().enumerate() {
+            if o.resolved_anchor.is_some_and(|ra| !ra.target_visible) {
+                continue;
+            }
             if o.kind == OverlayKind::Modal {
                 out.push(DrawCmd::fill(Rect::new(0.0, 0.0, viewport.w, viewport.h), hey_core::Color::rgba(0, 0, 0, 150)));
             }
@@ -1752,6 +2185,10 @@ impl<Msg: 'static> Ui<Msg> {
             st.set(WidgetState::PRESSED, o.pressed && o.hover);
             st.set(WidgetState::FOCUSED, top == Some(i));
             o.widget.paint(&self.env, o.rect, st, &mut out);
+            if let Some(arrow) = o.resolved_anchor.and_then(|ra| ra.arrow) {
+                let p = &self.env.theme.palette;
+                arrow.paint(p.panel, p.line, &mut out);
+            }
         }
         if self.inspector.is_some() {
             self.paint_inspector(viewport, &mut out);

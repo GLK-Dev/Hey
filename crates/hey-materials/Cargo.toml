@@ -10,11 +10,11 @@ repository.workspace = true
 description = "Declarative SDF optical materials (Liquid Glass, Chamfered Crystal, Brushed Metal, Neon Edge) for Hey UI"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.3.5" }
-hey-draw = { path = "../hey-draw", version = "0.3.5" }
-hey-layout = { path = "../hey-layout", version = "0.3.5" }
-hey-style = { path = "../hey-style", version = "0.3.5" }
-hey-widgets = { path = "../hey-widgets", version = "0.3.5" }
+hey-core = { path = "../hey-core", version = "0.3.6" }
+hey-draw = { path = "../hey-draw", version = "0.3.6" }
+hey-layout = { path = "../hey-layout", version = "0.3.6" }
+hey-style = { path = "../hey-style", version = "0.3.6" }
+hey-widgets = { path = "../hey-widgets", version = "0.3.6" }
 
 [dev-dependencies]
 hey-text = { path = "../hey-text" }

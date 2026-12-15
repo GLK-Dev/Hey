@@ -3,7 +3,7 @@
 //! Widget showcase: tabs, buttons, input, selection, progress, data, commands, values, optics, and 0.3.4 motion/RTL/docking.
 //! State lives in `Model`.
 
-use hey_core::{Callback, Color, Insets, Point, Rect, Size};
+use hey_core::{Callback, Color, Insets, Key, Point, Rect, Size};
 use hey_draw::{BlendMode, Border, DisplayList, DrawCmd, Transform2D};
 use hey_layout::{Axis, Direction, Style};
 use hey_materials::{GlassCluster, GlassLobe, GlassPanel, MaterialPreset, MeshBackdrop, MeshGradient};
@@ -11,9 +11,9 @@ use hey_shell::{App, Command};
 use hey_style::{Variant, WidgetState};
 use hey_widgets::{
     dock_view_interactive, A11y, Button, Canvas, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, Dock, DockEvent,
-    DockNode, Dropdown, Env, Label, List, MenuBar, MenuItem, NumberInput, PanelId, ProgressBar, Radio, RadioGroup, Role, Slider, SortOrder,
-    Splitter, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent, TreeItem, TreeView, VariableAxis, VariableLabel,
-    View, Widget,
+    DockNode, Dropdown, Env, Label, List, MenuBar, MenuItem, NumberInput, Panel, PanelId, PanelKind, ProgressBar, Radio, RadioGroup, Role,
+    Slider, SortOrder, Splitter, Stagger, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent, TreeItem, TreeView,
+    VariableAxis, VariableLabel, View, ViewTimeline, ViewTimelinePhase, Widget,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -52,6 +52,9 @@ enum Msg {
     Date(Date),
     ToggleMorph,
     ToggleDroplets,
+    AddChip,
+    PopChip,
+    ReverseChips,
     RtlCheck(bool),
     RtlSlide(f32),
     Dock(DockEvent),
@@ -77,6 +80,8 @@ struct Model {
     date: Date,
     morph_expanded: bool,
     droplets_merged: bool,
+    chips: Vec<u32>,
+    next_chip: u32,
     rtl_check: bool,
     rtl_slider: f32,
     dock: Dock,
@@ -105,6 +110,18 @@ fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
         Msg::Date(d) => m.date = d,
         Msg::ToggleMorph => m.morph_expanded = !m.morph_expanded,
         Msg::ToggleDroplets => m.droplets_merged = !m.droplets_merged,
+        Msg::AddChip => {
+            if m.chips.len() < 8 {
+                m.chips.push(m.next_chip);
+                m.next_chip += 1;
+            }
+        }
+        Msg::PopChip => {
+            m.chips.pop();
+        }
+        Msg::ReverseChips => {
+            m.chips.reverse();
+        }
         Msg::RtlCheck(v) => m.rtl_check = v,
         Msg::RtlSlide(v) => m.rtl_slider = v,
         Msg::Dock(ev) => {
@@ -244,11 +261,29 @@ fn motion_page(m: &Model) -> Vec<View<Msg>> {
     let scroll_items: Vec<View<Msg>> = (0..10)
         .map(|i| {
             VariableLabel::new(
-                format!("Scroll wheel here #{i} — weight springs with scroll speed"),
+                format!("Scroll wheel here #{i} — ViewTimeline + scroll speed"),
                 vec![VariableAxis::weight(360.0).on_hover(760.0).on_scroll(280.0).clamp(150.0, 900.0)],
             )
             .font_size(16.0)
             .view(u64::from(i as u32 + 100))
+            .view_timeline(ViewTimeline::phase(ViewTimelinePhase::Cover).opacity(0.42, 1.0))
+        })
+        .collect();
+
+    let stagger_chips: Vec<View<Msg>> = m
+        .chips
+        .iter()
+        .map(|&id| {
+            let txt = format!("Chip #{id}");
+            View::container(
+                Key::Name(format!("chip-{id}")),
+                Style::row().padding(Insets::symmetric(12.0, 6.0)),
+                vec![
+                    View::leaf(Key::Name(format!("chip-bg-{id}")), id, |ui, p| Panel::add(ui, p, Style::row(), PanelKind::Panel)),
+                    View::leaf(Key::Name(format!("chip-lbl-{id}")), txt.clone(), move |ui, p| Label::add(ui, p, &txt)),
+                ],
+            )
+            .morph_exit()
         })
         .collect();
 
@@ -284,6 +319,18 @@ fn motion_page(m: &Model) -> Vec<View<Msg>> {
             ],
         ),
         View::container(
+            "stagger-controls",
+            Style::row().gap(8.0),
+            vec![
+                View::leaf("chip-add", (), |ui, p| Button::add(ui, p, "Add Chip", Variant::Primary, Callback::new(|_| Msg::AddChip))),
+                View::leaf("chip-rev", (), |ui, p| {
+                    Button::add(ui, p, "Reverse Cascade", Variant::Secondary, Callback::new(|_| Msg::ReverseChips))
+                }),
+                View::leaf("chip-pop", (), |ui, p| Button::add(ui, p, "Pop Exit Ghost", Variant::Danger, Callback::new(|_| Msg::PopChip))),
+            ],
+        ),
+        View::container("stagger-row", Style::row().gap(8.0), stagger_chips).stagger(Stagger::ms(35.0)),
+        View::container(
             "kinetic-scroll",
             Style::column().size(520.0, 96.0).padding(Insets::all(8.0)).gap(4.0).scroll(false, true),
             scroll_items,
@@ -298,12 +345,23 @@ fn dock_and_rtl_page(m: &Model) -> Vec<View<Msg>> {
         _ => "Preview".into(),
     };
     let dock_content = |p: PanelId| -> Vec<View<Msg>> {
-        let desc = match p {
-            1 => "Drag any dock tab onto Center to join tabs or Left/Right/Top/Bottom edges to split.",
-            2 => "Console output: cross-whitespace shaping & MSDF active.",
-            _ => "Preview pane: live dock tree updates via Dock::apply.",
-        };
-        vec![View::container("dock-pad", Style::column().padding(Insets::all(10.0)), vec![label("dock-desc", desc.into())])]
+        vec![View::container_query(Key::Name(format!("dock-cq-{p}")), Style::column().padding(Insets::all(10.0)), move |cs| {
+            let mode = if cs.is_narrow(240.0) { "Compact (<240px)" } else { "Wide (>=240px)" };
+            let detail = match p {
+                1 => format!("ContainerQuery [{mode}, {:.0}x{:.0}] — split dock tabs to switch layout!", cs.width, cs.height),
+                2 => format!("Console [{mode}]: cross-whitespace shaping & MSDF active."),
+                _ => format!("Preview [{mode}]: live dock tree updates via Dock::apply."),
+            };
+            if cs.is_narrow(240.0) {
+                vec![View::leaf(Key::Name(format!("dq-n-{p}")), detail.clone(), move |ui, parent| Label::add(ui, parent, &detail))]
+            } else {
+                vec![View::container(
+                    Key::Name(format!("dq-w-row-{p}")),
+                    Style::row().gap(12.0),
+                    vec![View::leaf(Key::Name(format!("dq-w1-{p}")), detail.clone(), move |ui, parent| Label::add(ui, parent, &detail))],
+                )]
+            }
+        })]
     };
 
     let dock_box = match m.dock.main() {
@@ -561,6 +619,8 @@ fn main() {
         date: Date::new(2026, 12, 3).unwrap_or(Date::from_days_since_epoch(0)),
         morph_expanded: false,
         droplets_merged: false,
+        chips: vec![1, 2, 3, 4],
+        next_chip: 5,
         rtl_check: true,
         rtl_slider: 35.0,
         dock: Dock::new(DockNode::split(Axis::Row, 0.52, DockNode::group([1, 2]), DockNode::group([3]))),

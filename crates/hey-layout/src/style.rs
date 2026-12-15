@@ -286,3 +286,49 @@ impl Style {
         self
     }
 }
+
+/// Measured inner logical dimensions of a [`LayoutTree`](crate::LayoutTree) container pane passed
+/// to component-level container queries (`View::container_query`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContainerSize {
+    /// Available inner width in logical pixels.
+    pub width: f32,
+    /// Available inner height in logical pixels.
+    pub height: f32,
+}
+
+impl ContainerSize {
+    /// Creates a [`ContainerSize`] from `(width, height)`.
+    pub const fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
+    }
+
+    /// Converts to [`hey_core::Size`].
+    pub const fn size(self) -> Size {
+        Size::new(self.width, self.height)
+    }
+
+    /// True when `self.width < max_width_px`.
+    pub fn is_narrow(self, max_width_px: f32) -> bool {
+        self.width < max_width_px
+    }
+
+    /// True when `self.width >= min_width_px`.
+    pub fn is_wide(self, min_width_px: f32) -> bool {
+        self.width >= min_width_px
+    }
+
+    /// True when `self.height < max_height_px`.
+    pub fn is_short(self, max_height_px: f32) -> bool {
+        self.height < max_height_px
+    }
+
+    /// Aspect ratio `width / height` (`0.0` when `height <= 0.0`).
+    pub fn aspect_ratio(self) -> f32 {
+        if self.height > 0.0 {
+            self.width / self.height
+        } else {
+            0.0
+        }
+    }
+}

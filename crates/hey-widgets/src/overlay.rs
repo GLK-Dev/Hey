@@ -254,6 +254,15 @@ impl Tooltip {
         let rect = Rect::new(anchor.x, anchor.bottom() + 4.0, l.width.ceil() + 2.0 * pad, l.height.ceil() + pad);
         ui.open_overlay(rect, Tooltip { text: text.into() }, OverlayKind::Tooltip)
     }
+
+    /// Shows a collision-aware anchored tooltip tethered by [`crate::Anchor`] (`flip -> shift -> arrow`).
+    pub fn show_anchored<Msg: 'static>(ui: &mut Ui<Msg>, anchor: crate::Anchor, text: &str) -> OverlayId {
+        let env = ui.env.clone();
+        let pad = env.theme.space(8.0);
+        let l = layout(&env.fonts, text, &text_style(&env, None, false));
+        let size = Size::new(l.width.ceil() + 2.0 * pad, l.height.ceil() + pad);
+        ui.open_anchored_overlay(size, anchor, Tooltip { text: text.into() }, OverlayKind::Tooltip)
+    }
 }
 
 impl<Msg: 'static> Widget<Msg> for Tooltip {

@@ -93,6 +93,29 @@ impl DisplayList {
         self.cmds.clear();
     }
 
+    /// Borrowed slice of draw commands starting at `start` (empty if `start >= len()`).
+    pub fn slice_from(&self, start: usize) -> &[DrawCmd] {
+        self.cmds.get(start..).unwrap_or(&[])
+    }
+
+    /// Overrides optical `blur_radius` and/or `refraction_px` on all [`DrawCmd::Material`] and
+    /// [`DrawCmd::MaterialGroup`] commands emitted from index `start` onward (used by scroll-driven timelines).
+    pub fn modulate_materials_from(&mut self, start: usize, blur_px: Option<f32>, refraction_px: Option<f32>) {
+        if (blur_px.is_none() && refraction_px.is_none()) || start >= self.cmds.len() {
+            return;
+        }
+        for cmd in &mut self.cmds[start..] {
+            if let DrawCmd::Material { material, .. } | DrawCmd::MaterialGroup { material, .. } = cmd {
+                if let Some(b) = blur_px {
+                    material.blur_radius = b.max(0.0);
+                }
+                if let Some(r) = refraction_px {
+                    material.refraction_px = r;
+                }
+            }
+        }
+    }
+
     /// Reads and zeroes a temporary [`DrawCmd::Rect`] lobe marker at `idx` (after any layout morph
     /// spring has transformed it), returning its live [`crate::MaterialShape`].
     pub fn take_lobe_marker(&mut self, idx: usize) -> Option<crate::MaterialShape> {
