@@ -12,15 +12,27 @@ use hey_shell::{App, Command};
 use hey_style::{Variant, WidgetState};
 use hey_widgets::{
     dock_view_interactive, A11y, Button, Canvas, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, Dock, DockEvent,
-    DockNode, Dropdown, Env, KeyMap, Label, List, MagneticReticle, MenuBar, MenuItem, NumberInput, OmniArg, OmniBar, OmniCommand, Panel,
-    PanelId, PanelKind, ProgressBar, Radio, RadioGroup, Role, Slider, SortOrder, SoundCue, SoundSynth, Splitter, Stagger, Table,
-    TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent, TreeItem, TreeView, VariableAxis, VariableLabel, VectorBinding,
-    VectorIcon, VectorMachine, View, ViewTimeline, ViewTimelinePhase, Widget,
+    DockNode, Dropdown, Env, GraphEvent, GraphNode, KeyMap, Label, List, MagneticReticle, MenuBar, MenuItem, NodeGraph, NumberInput,
+    OmniArg, OmniBar, OmniCommand, Panel, PanelId, PanelKind, ProgressBar, Radio, RadioGroup, Role, Slider, SortOrder, SoundCue,
+    SoundSynth, Splitter, Stagger, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent, TreeItem, TreeView,
+    VariableAxis, VariableLabel, VectorBinding, VectorIcon, VectorMachine, View, ViewTimeline, ViewTimelinePhase, Widget, Wire, WireStyle,
 };
 use std::{cell::Cell, rc::Rc};
 
-const TABS: [&str; 11] =
-    ["Buttons", "Input", "Selection", "Progress", "Data", "Commands", "Values", "Optics", "Motion & Text", "Dock & RTL", "Micro-Machines"];
+const TABS: [&str; 12] = [
+    "Buttons",
+    "Input",
+    "Selection",
+    "Progress",
+    "Data",
+    "Commands",
+    "Values",
+    "Optics",
+    "Motion & Text",
+    "Dock & RTL",
+    "Micro-Machines",
+    "Node Graph",
+];
 /// Sample rate the gallery renders sound cues at (there is no audio device output yet).
 const SOUND_RATE: u32 = 44_100;
 /// Planets: name, mean radius in km, moons.
@@ -70,6 +82,8 @@ enum Msg {
     Done,
     Ring(f32),
     Sound(SoundCue),
+    Graph(GraphEvent),
+    WireStyle(bool),
 }
 
 struct Model {
@@ -104,11 +118,35 @@ struct Model {
     ring: f32,
     cues: u32,
     last_cue: String,
+    graph: Vec<GraphNode>,
+    wires: Vec<Wire>,
+    chamfer: bool,
+    graph_log: String,
 }
 
 fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
     match msg {
         Msg::Tab(i) => m.tab = i,
+        Msg::Graph(e) => {
+            m.graph_log = format!("{e:?}");
+            match e {
+                GraphEvent::Moved(moved) => {
+                    for (id, pos) in moved {
+                        if let Some(n) = m.graph.iter_mut().find(|n| n.id == id) {
+                            n.pos = pos;
+                        }
+                    }
+                }
+                GraphEvent::Connected(w) => m.wires.push(w),
+                GraphEvent::Disconnected(w) => m.wires.retain(|x| *x != w),
+                GraphEvent::Deleted(ids) => {
+                    m.graph.retain(|n| !ids.contains(&n.id));
+                    m.wires.retain(|w| !ids.contains(&w.from.node) && !ids.contains(&w.to.node));
+                }
+                GraphEvent::Selected(_) | GraphEvent::ViewChanged(_) => {}
+            }
+        }
+        Msg::WireStyle(on) => m.chamfer = on,
         Msg::Clicked(s) => m.last = format!("Clicked: {s}"),
         Msg::Text(s) => m.text = s,
         Msg::Notes(s) => m.notes = s,
@@ -458,6 +496,33 @@ fn dock_and_rtl_page(m: &Model) -> Vec<View<Msg>> {
     vec![dock_box, rtl_subtree]
 }
 
+fn sample_graph() -> Vec<GraphNode> {
+    vec![
+        GraphNode::new(1, "Camera", Point::new(40.0, 60.0)).output("frame", "image").output("depth", "f32"),
+        GraphNode::new(2, "Denoise", Point::new(300.0, 40.0)).input("frame", "image").input("strength", "f32").output("frame", "image"),
+        GraphNode::new(3, "Depth blur", Point::new(320.0, 260.0)).input("depth", "f32").input("frame", "image").output("frame", "image"),
+        GraphNode::new(4, "Composite", Point::new(600.0, 150.0)).input("a", "image").input("b", "image").output("out", "image"),
+        GraphNode::new(5, "Viewer", Point::new(820.0, 380.0)).input("in", "any"),
+        GraphNode::new(6, "Noise", Point::new(60.0, 360.0)).output("value", "f32"),
+    ]
+}
+
+fn node_graph_page(m: &Model) -> Vec<View<Msg>> {
+    let style = if m.chamfer { WireStyle::Chamfer } else { WireStyle::Bezier };
+    vec![
+        View::leaf("chamfer", m.chamfer, {
+            let on = m.chamfer;
+            move |ui, p| Toggle::add(ui, p, "Chamfered traces", on, Callback::new(Msg::WireStyle))
+        }),
+        NodeGraph::new(m.graph.clone(), m.wires.clone())
+            .wire_style(style)
+            .size(960.0, 520.0)
+            .on_event(Callback::new(Msg::Graph))
+            .view("graph"),
+        label("graph-log", m.graph_log.clone()),
+    ]
+}
+
 fn micro_machines_page(m: &Model) -> Vec<View<Msg>> {
     let icon = |vm: VectorMachine<Msg>, key: &'static str| vm.size(28.0).stroke(2.2).view(key).magnetic(MagneticReticle::new());
     let ring = m.ring;
@@ -587,7 +652,8 @@ fn page(m: &Model) -> Vec<View<Msg>> {
         7 => optics_page(m),
         8 => motion_page(m),
         9 => dock_and_rtl_page(m),
-        _ => micro_machines_page(m),
+        10 => micro_machines_page(m),
+        _ => node_graph_page(m),
     }
 }
 
@@ -769,6 +835,10 @@ fn main() {
         ring: 35.0,
         cues: 0,
         last_cue: "Sound cues: drag the slider or click an icon".into(),
+        graph: sample_graph(),
+        wires: vec![Wire::new(1, 0, 2, 0), Wire::new(1, 1, 3, 0), Wire::new(2, 0, 4, 0), Wire::new(3, 0, 4, 1), Wire::new(4, 0, 5, 0)],
+        chamfer: false,
+        graph_log: "Drag nodes and ports; Shift+drag selects; Ctrl+wheel zooms; F fits".into(),
     };
     let _ = Size::new(0.0, 0.0);
     if let Err(e) = App::new(model)
