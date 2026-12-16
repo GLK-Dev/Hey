@@ -4,6 +4,16 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-16
+
+### Added
+- **Parametric Vector Micro-Machines (`0.3.7`)**: `VectorPath`, `Contour`, `Outline`, `TrimPath`, `VectorIcon` and `ICON_VIEWBOX` in `hey-icons::vector` (flattened Bézier outlines, wrapping `trim_path` windows, resampled shape morphing, stroke output as `DrawCmd::Line` capsules for CPU/GPU parity), plus `VectorMachine` and `VectorBinding` in `hey-widgets`: state-driven icon rigs with spring *Magic Replace* morphing (`Play <-> Pause`, `Menu <-> Close`, `Copy -> Check`) that is interruptible mid-flight, draw-on checkmarks, clock-driven spinners, data-bound progress rings, `WidgetState` scale response and 0..1 trim/rotate/scale bindings. Reduced motion jumps to end states.
+- **Magnetic pointer reticle (`0.3.7`)**: `MagneticReticle`, `View::magnetic`, `Ui::set_magnetic` and `Ui::magnetic_offset`. Compact icon buttons are pulled 2–3 px toward the pointer by a spring, with a soft focus-coloured aura. The pull is a paint-only transform, so layout and hit-testing are unchanged; reduced motion turns it off.
+- **Procedural UI sound cues (`0.3.7`)**: `SoundCue`, `SoundKind`, `Ui::set_sound`, `Ui::set_os_muted`, `Ui::drain_sound_cues`, `Env::cue` and `Env::sound_enabled`. Sliders post detents whose gain and pitch follow the jump size and step rate, toggles post switch clicks, buttons post glass ticks and `VectorMachine` morphs post snaps. Cues are off by default and dropped under OS mute or reduced motion. The optional `sound` feature adds `SoundSynth`, a deterministic zero-asset modal / Karplus-Strong synthesizer that renders cues to mono `f32` PCM.
+- `MsgSink::len` in `hey-core`.
+- `App::on_sound` and `Runtime::set_os_muted` in `hey-shell`: turn UI sound cues on for every window and route each cue to `update` as an app message (posted during events and paint), ready for `SoundSynth` or an audio backend.
+- Gallery: *Micro-Machines* tab (magnetic Play/Pause, Menu/Close and Copy/Check toggles, spinner, slider-bound progress ring and chevron, draw-on check, live readout of each cue rendered with `SoundSynth`), a horizontally scrolling tab strip and a `--tab <name>` start argument.
+
 ## [0.3.6] - 2026-12-16
 
 ### Added

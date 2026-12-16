@@ -6,6 +6,10 @@
 #![warn(missing_docs)]
 //! Icons are rendered to a fixed physical pixel size (ADR-3), so re-rasterize on scale change.
 
+pub mod vector;
+
+pub use vector::{Contour, Outline, TrimPath, VectorIcon, VectorPath, ICON_VIEWBOX};
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;

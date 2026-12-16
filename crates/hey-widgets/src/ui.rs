@@ -2,7 +2,9 @@
 
 use crate::a11y::{A11y, A11yAction, A11yNode, A11yTree};
 use crate::anchor::{Anchor, AnchorTarget, ResolvedAnchor};
+use crate::magnetic::{MagnetState, MagneticReticle};
 use crate::scrollbar::{self, Bar};
+use crate::sound::{SoundBus, SoundCue, MAX_QUEUED_CUES};
 use crate::timeline::{TimelineBinding, TimelineEffects, ViewTimeline};
 use crate::view::{Stagger, View};
 use hey_core::{Callback, Key, Modifiers, MouseButton, MsgSink, NodeId, Point, Rect, Size, UiEvent};
@@ -54,6 +56,8 @@ pub struct Env {
     timeline_axes: RefCell<Vec<([u8; 4], f32)>>,
     /// Shared per-UI drag state for interactive dock tab strips (`dock_view_interactive`).
     pub(crate) dock_drag: RefCell<crate::dock::DockDragBoard>,
+    /// Procedural UI sound cue queue and mute policy (shared across theme rebuilds).
+    pub(crate) sound: Rc<SoundBus>,
 }
 
 /// Shared pointer-proximity virtual light source stored in [`Env`] for optical materials.
@@ -84,6 +88,24 @@ impl Env {
             LightRig { pointer: None, radius: 0.0, intensity: 0.0 }
         } else {
             self.light_rig.get()
+        }
+    }
+
+    /// True when UI sound cues are audible: enabled with [`Ui::set_sound`], not OS-muted
+    /// ([`Ui::set_os_muted`]) and not under reduced motion.
+    pub fn sound_enabled(&self) -> bool {
+        self.sound.enabled.get() && !self.sound.os_muted.get() && self.theme.fast_ms > 0.0 && !self.theme.is_reduced_motion()
+    }
+
+    /// Posts a procedural UI sound cue (dropped while [`Env::sound_enabled`] is false). The app
+    /// drains them with [`Ui::drain_sound_cues`].
+    pub fn cue(&self, cue: SoundCue) {
+        if self.sound_enabled() {
+            let mut q = self.sound.cues.borrow_mut();
+            if q.len() >= MAX_QUEUED_CUES {
+                q.remove(0);
+            }
+            q.push(cue);
         }
     }
 
@@ -422,6 +444,8 @@ pub struct Ui<Msg> {
     pub(crate) container_queries: HashMap<NodeId, ContainerQueryEntry<Msg>>,
     /// Declarative scroll-driven and viewport intersection timelines (`ScrollTimeline`, `ViewTimeline`).
     timelines: HashMap<NodeId, TimelineBinding>,
+    /// Magnetic pointer reticles (`View::magnetic`): spring pull and aura per node.
+    magnets: HashMap<NodeId, MagnetState>,
     /// Nodes whose subtree morphs across layout and visual changes (see [`crate::View::morph`]).
     morph_nodes: HashMap<NodeId, MorphSpec>,
     /// Spring state of every morphing key (position, size, chamfer, Oklab colour, and group opacity).
@@ -561,7 +585,8 @@ impl<Msg: 'static> Ui<Msg> {
                 eco_mode: Cell::new(false),
                 timeline_progress: Cell::new(None),
                 timeline_axes: RefCell::new(Vec::new()),
-                dock_drag: RefCell::default(),
+                dock_drag: RefCell::new(crate::dock::DockDragBoard::default()),
+                sound: Rc::new(SoundBus::default()),
             }),
             sink,
             nodes: HashMap::new(),
@@ -583,6 +608,7 @@ impl<Msg: 'static> Ui<Msg> {
             scrolls: HashMap::new(),
             container_queries: HashMap::new(),
             timelines: HashMap::new(),
+            magnets: HashMap::new(),
             morph_nodes: HashMap::new(),
             morphs: HashMap::new(),
             exiting_ghosts: Vec::new(),
@@ -630,6 +656,7 @@ impl<Msg: 'static> Ui<Msg> {
             timeline_progress: Cell::new(None),
             timeline_axes: RefCell::new(Vec::new()),
             dock_drag: RefCell::new(self.env.dock_drag.take()),
+            sound: Rc::clone(&self.env.sound),
         });
     }
 
@@ -1195,6 +1222,7 @@ impl<Msg: 'static> Ui<Msg> {
             self.morph_nodes.remove(n);
             self.container_queries.remove(n);
             self.timelines.remove(n);
+            self.magnets.remove(n);
             if self.hover == Some(*n) {
                 self.hover = None;
             }
@@ -1241,6 +1269,9 @@ impl<Msg: 'static> Ui<Msg> {
             running
         });
         for m in self.morphs.values_mut() {
+            m.tick(dt_ms);
+        }
+        for m in self.magnets.values_mut() {
             m.tick(dt_ms);
         }
         if self.env.theme.fast_ms <= 0.0 {
@@ -1292,6 +1323,7 @@ impl<Msg: 'static> Ui<Msg> {
             || !self.scroll_impulses.is_empty()
             || !self.exiting_ghosts.is_empty()
             || self.morphs.values().any(|m| !m.is_settled())
+            || self.magnets.values().any(|m| !m.settled())
             || self.nodes.iter().any(|(&id, n)| {
                 let prev = self.push_node_env(id);
                 let tr = n.widget.transitioning(&self.env);
@@ -1344,6 +1376,131 @@ impl<Msg: 'static> Ui<Msg> {
             None => {
                 self.timelines.remove(&id);
             }
+        }
+    }
+
+    /// Turns the magnetic pointer reticle on (`Some`) or off for a node (what
+    /// [`crate::View::magnetic`] sets during reconciliation). Spring state survives spec changes.
+    pub fn set_magnetic(&mut self, id: NodeId, reticle: Option<MagneticReticle>) {
+        match reticle {
+            Some(spec) => match self.magnets.get_mut(&id) {
+                Some(m) => m.set_spec(spec),
+                None => {
+                    self.magnets.insert(id, MagnetState::new(spec));
+                }
+            },
+            None => {
+                self.magnets.remove(&id);
+            }
+        }
+    }
+
+    /// Current painted pull of a magnetic node in logical px (`None` if the node has no reticle).
+    /// Layout and hit-testing never include it.
+    pub fn magnetic_offset(&self, id: NodeId) -> Option<Point> {
+        self.magnets.get(&id).map(MagnetState::offset)
+    }
+
+    /// Retargets every magnetic node from the last pointer position; `true` when a target moved.
+    fn aim_magnets(&mut self) -> bool {
+        if self.magnets.is_empty() {
+            return false;
+        }
+        let pointer = self.env.light_rig.get().pointer;
+        let reduced = self.env.theme.fast_ms <= 0.0 || self.env.theme.is_reduced_motion();
+        let tree = &self.tree;
+        let nodes = &self.nodes;
+        let mut changed = false;
+        for (id, m) in self.magnets.iter_mut() {
+            let enabled = nodes.get(id).is_none_or(|n| !n.disabled);
+            changed |= m.aim(tree.rect(*id), pointer.filter(|_| enabled), reduced);
+        }
+        changed
+    }
+
+    /// Enables or disables procedural UI sound cues (off by default). Even when enabled, cues are
+    /// dropped under OS mute ([`Ui::set_os_muted`]) and reduced motion.
+    pub fn set_sound(&mut self, on: bool) {
+        self.env.sound.enabled.set(on);
+        if !on {
+            self.env.sound.cues.borrow_mut().clear();
+        }
+    }
+
+    /// Tells the UI whether the OS output is muted; muted UIs post no cues.
+    pub fn set_os_muted(&mut self, muted: bool) {
+        self.env.sound.os_muted.set(muted);
+        if muted {
+            self.env.sound.cues.borrow_mut().clear();
+        }
+    }
+
+    /// See [`Env::sound_enabled`].
+    pub fn sound_enabled(&self) -> bool {
+        self.env.sound_enabled()
+    }
+
+    /// Posts a sound cue from app code (see [`Env::cue`]).
+    pub fn cue(&self, cue: SoundCue) {
+        self.env.cue(cue);
+    }
+
+    /// Takes the sound cues posted since the last call, oldest first (render them with
+    /// `SoundSynth` from the `sound` feature or any audio backend).
+    pub fn drain_sound_cues(&mut self) -> Vec<SoundCue> {
+        std::mem::take(&mut *self.env.sound.cues.borrow_mut())
+    }
+
+    /// Snapshot of the node an input event targets, taken before dispatch for automatic cues.
+    fn sound_probe(&self, ev: &UiEvent) -> Option<SoundProbe> {
+        if !self.env.sound_enabled() {
+            return None;
+        }
+        let id = match ev {
+            UiEvent::KeyDown { .. } => self.focus?,
+            UiEvent::PointerDown { .. } => self.hover?,
+            UiEvent::PointerMove { .. } | UiEvent::PointerUp { .. } => self.pressed?,
+            _ => return None,
+        };
+        let a11y = self.nodes.get(&id)?.widget.a11y()?;
+        Some(SoundProbe { id, a11y, msgs: self.sink.len() })
+    }
+
+    /// Posts automatic cues by comparing the target's accessibility state after dispatch: a
+    /// changed range is a detent (louder and higher with the step rate), a changed or activated
+    /// toggle is a switch click, an activated button is a glass tick.
+    fn sound_after(&mut self, ev: &UiEvent, probe: SoundProbe) {
+        let Some(after) = self.nodes.get(&probe.id).and_then(|n| n.widget.a11y()) else {
+            return;
+        };
+        let sent = self.sink.len() > probe.msgs;
+        let activation = match ev {
+            UiEvent::PointerUp { .. } => true,
+            UiEvent::KeyDown { code, .. } => code == "Enter" || code == " " || code == "Space",
+            _ => false,
+        };
+        if let (Some((lo, hi, a)), Some((_, _, b))) = (probe.a11y.range, after.range) {
+            if a != b {
+                let now = self.env.clock_ms();
+                let rate_hz = match self.env.sound.last_detent_ms.replace(Some(now)) {
+                    Some(prev) if now > prev => (1000.0 / (now - prev)).min(120.0) as f32,
+                    Some(_) => 60.0,
+                    None => 4.0,
+                };
+                let span = (hi - lo).abs().max(f64::EPSILON);
+                let jump = ((b - a).abs() / span) as f32;
+                let cue = SoundCue::detent().with_velocity(0.3 + 0.7 * (jump * 10.0).min(1.0)).with_pitch((rate_hz / 6.0).min(7.0));
+                self.env.cue(cue);
+                return;
+            }
+        }
+        match (probe.a11y.toggled, after.toggled) {
+            (Some(a), Some(b)) if a != b => return self.env.cue(SoundCue::toggle(b)),
+            (Some(a), _) if sent && activation => return self.env.cue(SoundCue::toggle(!a)),
+            _ => {}
+        }
+        if sent && activation && matches!(after.role, crate::Role::Button) {
+            self.env.cue(SoundCue::tick());
         }
     }
 
@@ -1688,6 +1845,9 @@ impl<Msg: 'static> Ui<Msg> {
             }
             _ => false,
         };
+        let magnet_dirty = matches!(ev, UiEvent::PointerMove { .. } | UiEvent::PointerLeave) && self.aim_magnets();
+        let light_dirty = light_dirty | magnet_dirty;
+        let sound_probe = self.sound_probe(ev);
         let prev = self.focus;
         self.track_mods(ev);
         let tap = self.track_alt(ev);
@@ -1708,6 +1868,9 @@ impl<Msg: 'static> Ui<Msg> {
             // Alt+F opening a menu, or a menu letter choosing an item, must not also type the
             // letter into the field below.
             self.eat_text = self.shortcut_hit || changed || overlays != self.overlays.len();
+        }
+        if let Some(probe) = sound_probe {
+            self.sound_after(ev, probe);
         }
         changed | r
     }
@@ -2011,6 +2174,7 @@ impl<Msg: 'static> Ui<Msg> {
                 morphed_rect: Rect,
                 pop_layer: bool,
             },
+            MagnetLeave,
             TimelineLeave {
                 start: usize,
                 pop_xf: bool,
@@ -2032,6 +2196,10 @@ impl<Msg: 'static> Ui<Msg> {
                 }
                 Step::MorphLeave { key, start, layout_rect, morphed_rect, pop_layer } => {
                     self.morph_finish(&key, start, layout_rect, morphed_rect, pop_layer, &mut out);
+                    continue;
+                }
+                Step::MagnetLeave => {
+                    out.push(DrawCmd::PopTransform);
                     continue;
                 }
                 Step::TimelineLeave { start, pop_xf, pop_layer, blur_refract, prev_prog, prev_axes } => {
@@ -2078,6 +2246,13 @@ impl<Msg: 'static> Ui<Msg> {
                 stack.push(Step::MorphLeave { key, start: out.len(), layout_rect, morphed_rect, pop_layer });
             }
             let rect = self.tree.rect(id);
+            if let Some(m) = self.magnets.get(&id).filter(|_| self.env.theme.fast_ms > 0.0 && !self.env.theme.is_reduced_motion()) {
+                let off = m.paint_aura(rect, self.env.theme.palette.focus, self.env.theme.chamfer_small(), &mut out);
+                if off.x != 0.0 || off.y != 0.0 {
+                    out.push(DrawCmd::PushTransform(Transform2D::translate(off.x, off.y)));
+                    stack.push(Step::MagnetLeave);
+                }
+            }
             if self.nodes.contains_key(&id) {
                 let st = self.state_of(id);
                 let own_tr = self.nodes[&id].widget.own_state_transition();
@@ -2432,6 +2607,13 @@ impl<Msg: 'static> Ui<Msg> {
     pub fn hit(&self, p: Point) -> Option<NodeId> {
         self.tree.hit_test(p)
     }
+}
+
+/// Accessibility snapshot of an event's target taken before dispatch (automatic sound cues).
+struct SoundProbe {
+    id: NodeId,
+    a11y: A11y,
+    msgs: usize,
 }
 
 /// How far a contracting focus ring starts outside its resting place, in px.

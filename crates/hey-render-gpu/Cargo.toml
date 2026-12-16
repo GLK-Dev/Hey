@@ -10,15 +10,15 @@ repository.workspace = true
 description = "wgpu SDF renderer for the Hey UI framework"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.3.6" }
-hey-draw = { path = "../hey-draw", version = "0.3.6" }
-hey-text = { path = "../hey-text", version = "0.3.6" }
+hey-core = { path = "../hey-core", version = "0.3.7" }
+hey-draw = { path = "../hey-draw", version = "0.3.7" }
+hey-text = { path = "../hey-text", version = "0.3.7" }
 bytemuck = { workspace = true }
 wgpu = { workspace = true }
 pollster = { workspace = true }
 
 [dev-dependencies]
-hey-render-cpu = { path = "../hey-render-cpu", version = "0.3.6" }
+hey-render-cpu = { path = "../hey-render-cpu", version = "0.3.7" }
 criterion = { workspace = true }
 
 [[bench]]

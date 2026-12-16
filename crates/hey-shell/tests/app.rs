@@ -524,3 +524,43 @@ fn first_frame_is_marked_once_when_presented() {
     rt.presented();
     assert_eq!(rt.stats().first_frame, Some(first));
 }
+
+#[test]
+fn on_sound_routes_cues_to_update_and_respects_os_mute() {
+    use hey_widgets::{SoundCue, SoundKind};
+    #[derive(Debug)]
+    enum SMsg {
+        Press,
+        Cue(SoundCue),
+    }
+    #[derive(Default)]
+    struct SModel {
+        presses: u32,
+        cues: Vec<SoundKind>,
+    }
+    let view = |_: &SModel| vec![View::leaf("b", (), |ui, p| Button::add(ui, p, "Tick", Variant::Primary, Callback::new(|_| SMsg::Press)))];
+    let update = |m: &mut SModel, msg: SMsg| {
+        match msg {
+            SMsg::Press => m.presses += 1,
+            SMsg::Cue(c) => m.cues.push(c.kind),
+        }
+        Command::none()
+    };
+    let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/onest/Onest[wght].ttf");
+    let mut rt = App::new(SModel::default()).update(update).view(view).font(font).on_sound(|c| Some(SMsg::Cue(c))).build().unwrap();
+    let vp = Size::new(300.0, 200.0);
+    rt.frame(vp);
+    let id = rt.ui.tree.children(rt.ui.root())[0];
+    let r = rt.ui.tree.rect(id);
+    let at = Point::new(r.x + 3.0, r.y + 3.0);
+
+    click(&mut rt, at);
+    assert_eq!(rt.model().presses, 1);
+    assert_eq!(rt.model().cues, vec![SoundKind::Tick], "a button press posts one glass tick routed to update");
+
+    rt.set_os_muted(true);
+    rt.frame(vp);
+    click(&mut rt, at);
+    assert_eq!(rt.model().presses, 2);
+    assert_eq!(rt.model().cues.len(), 1, "OS mute drops cues");
+}

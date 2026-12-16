@@ -1,6 +1,6 @@
 [package]
 name = "gallery"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2021"
 publish = false
 description = "Hey widget showcase"
@@ -10,6 +10,6 @@ hey-core = { path = "../../crates/hey-core" }
 hey-draw = { path = "../../crates/hey-draw" }
 hey-layout = { path = "../../crates/hey-layout" }
 hey-style = { path = "../../crates/hey-style" }
-hey-widgets = { path = "../../crates/hey-widgets" }
+hey-widgets = { path = "../../crates/hey-widgets", features = ["sound"] }
 hey-materials = { path = "../../crates/hey-materials" }
 hey-shell = { path = "../../crates/hey-shell" }

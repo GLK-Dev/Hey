@@ -1,6 +1,7 @@
 // Copyright (c) Vitaly Golik (mjojo)
 
-//! Widget showcase: tabs, buttons, input, selection, progress, data, commands, values, optics, and 0.3.4 motion/RTL/docking.
+//! Widget showcase: tabs, buttons, input, selection, progress, data, commands, values, optics, 0.3.4 motion/RTL/docking, and
+//! 0.3.7 vector micro-machines with a magnetic reticle and procedural sound cues.
 //! State lives in `Model`.
 
 use hey_core::{Callback, Color, Insets, Key, Point, Rect, Size};
@@ -11,14 +12,17 @@ use hey_shell::{App, Command};
 use hey_style::{Variant, WidgetState};
 use hey_widgets::{
     dock_view_interactive, A11y, Button, Canvas, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, Dock, DockEvent,
-    DockNode, Dropdown, Env, Label, List, MenuBar, MenuItem, NumberInput, Panel, PanelId, PanelKind, ProgressBar, Radio, RadioGroup, Role,
-    Slider, SortOrder, Splitter, Stagger, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent, TreeItem, TreeView,
-    VariableAxis, VariableLabel, View, ViewTimeline, ViewTimelinePhase, Widget,
+    DockNode, Dropdown, Env, Label, List, MagneticReticle, MenuBar, MenuItem, NumberInput, Panel, PanelId, PanelKind, ProgressBar, Radio,
+    RadioGroup, Role, Slider, SortOrder, SoundCue, SoundSynth, Splitter, Stagger, Table, TableEvent, TableRow, Tabs, TextArea, TextInput,
+    Toggle, TreeEvent, TreeItem, TreeView, VariableAxis, VariableLabel, VectorBinding, VectorIcon, VectorMachine, View, ViewTimeline,
+    ViewTimelinePhase, Widget,
 };
 use std::{cell::Cell, rc::Rc};
 
-const TABS: [&str; 10] =
-    ["Buttons", "Input", "Selection", "Progress", "Data", "Commands", "Values", "Optics", "Motion & Text", "Dock & RTL"];
+const TABS: [&str; 11] =
+    ["Buttons", "Input", "Selection", "Progress", "Data", "Commands", "Values", "Optics", "Motion & Text", "Dock & RTL", "Micro-Machines"];
+/// Sample rate the gallery renders sound cues at (there is no audio device output yet).
+const SOUND_RATE: u32 = 44_100;
 /// Planets: name, mean radius in km, moons.
 const PLANETS: [(&str, u32, u32); 8] = [
     ("Mercury", 2440, 0),
@@ -58,6 +62,13 @@ enum Msg {
     RtlCheck(bool),
     RtlSlide(f32),
     Dock(DockEvent),
+    Play,
+    Menu,
+    Copy,
+    CopyReset,
+    Done,
+    Ring(f32),
+    Sound(SoundCue),
 }
 
 struct Model {
@@ -85,6 +96,13 @@ struct Model {
     rtl_check: bool,
     rtl_slider: f32,
     dock: Dock,
+    playing: bool,
+    menu_open: bool,
+    copied: bool,
+    done: bool,
+    ring: f32,
+    cues: u32,
+    last_cue: String,
 }
 
 fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
@@ -126,6 +144,31 @@ fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
         Msg::RtlSlide(v) => m.rtl_slider = v,
         Msg::Dock(ev) => {
             m.dock.apply(ev);
+        }
+        Msg::Play => m.playing = !m.playing,
+        Msg::Menu => m.menu_open = !m.menu_open,
+        Msg::Copy => {
+            m.copied = true;
+            return Command::after(std::time::Duration::from_millis(1500), Msg::CopyReset);
+        }
+        Msg::CopyReset => m.copied = false,
+        Msg::Done => m.done = !m.done,
+        Msg::Ring(v) => m.ring = v,
+        Msg::Sound(cue) => {
+            // No audio device output before 0.6.0: render the cue and show what it would play.
+            let pcm = SoundSynth::new(SOUND_RATE).render(&cue);
+            let peak = pcm.iter().fold(0.0f32, |a, s| a.max(s.abs()));
+            m.cues += 1;
+            m.last_cue = format!(
+                "Cue #{}: {:?}, velocity {:.2}, pitch {:+.1} st -> {} samples ({:.0} ms), peak {:.2}",
+                m.cues,
+                cue.kind,
+                cue.velocity,
+                cue.pitch,
+                pcm.len(),
+                pcm.len() as f32 * 1000.0 / SOUND_RATE as f32,
+                peak
+            );
         }
     }
     Command::none()
@@ -396,6 +439,62 @@ fn dock_and_rtl_page(m: &Model) -> Vec<View<Msg>> {
     vec![dock_box, rtl_subtree]
 }
 
+fn micro_machines_page(m: &Model) -> Vec<View<Msg>> {
+    let icon = |vm: VectorMachine<Msg>, key: &'static str| vm.size(28.0).stroke(2.2).view(key).magnetic(MagneticReticle::new());
+    let ring = m.ring;
+    vec![
+        label("mm-hint", "Hover the icons: a magnetic reticle pulls them 2-3 px toward the pointer. Click to morph.".into()),
+        View::container(
+            "mm-toolbar",
+            Style::row().gap(18.0),
+            vec![
+                icon(
+                    VectorMachine::toggle(VectorIcon::Play, VectorIcon::Pause, m.playing)
+                        .label(if m.playing { "Pause" } else { "Play" })
+                        .on_click(Callback::new(|_| Msg::Play)),
+                    "mm-play",
+                ),
+                icon(
+                    VectorMachine::toggle(VectorIcon::Menu, VectorIcon::Close, m.menu_open)
+                        .label(if m.menu_open { "Close menu" } else { "Open menu" })
+                        .on_click(Callback::new(|_| Msg::Menu)),
+                    "mm-menu",
+                ),
+                icon(
+                    VectorMachine::toggle(VectorIcon::Copy, VectorIcon::Check, m.copied)
+                        .label(if m.copied { "Copied" } else { "Copy" })
+                        .on_click(Callback::new(|_| Msg::Copy)),
+                    "mm-copy",
+                ),
+            ],
+        ),
+        View::container(
+            "mm-trim",
+            Style::row().gap(18.0),
+            vec![
+                VectorMachine::spinner().size(28.0).label("Loading").view("mm-spinner"),
+                VectorMachine::progress_ring(ring / 100.0).size(28.0).label("Progress").view("mm-ring"),
+                VectorMachine::new([VectorIcon::ChevronRight])
+                    .bind(VectorBinding::Rotate { from_deg: 0.0, to_deg: 90.0 })
+                    .value(ring / 100.0)
+                    .size(28.0)
+                    .label("Disclosure")
+                    .view("mm-chevron"),
+                View::leaf("mm-done-btn", m.done, |ui, p| {
+                    Button::add(ui, p, "Toggle check", Variant::Secondary, Callback::new(|_| Msg::Done))
+                }),
+            ]
+            .into_iter()
+            // The check is unmounted while hidden, so every reappearance replays the draw-on trim.
+            .chain(m.done.then(|| VectorMachine::checkmark().size(28.0).stroke(2.6).label("Done").view("mm-check")))
+            .collect(),
+        ),
+        View::leaf("mm-slider", (), move |ui, p| Slider::add(ui, p, 0.0, 100.0, ring, 300.0, Callback::new(Msg::Ring))),
+        label("mm-ring-val", format!("Ring and chevron follow the slider: {ring:.0}%")),
+        label("mm-cue", m.last_cue.clone()),
+    ]
+}
+
 fn page(m: &Model) -> Vec<View<Msg>> {
     match m.tab {
         0 => vec![
@@ -462,7 +561,8 @@ fn page(m: &Model) -> Vec<View<Msg>> {
         ],
         7 => optics_page(m),
         8 => motion_page(m),
-        _ => dock_and_rtl_page(m),
+        9 => dock_and_rtl_page(m),
+        _ => micro_machines_page(m),
     }
 }
 
@@ -589,7 +689,12 @@ fn view(m: &Model) -> Vec<View<Msg>> {
         Style::column().padding(Insets::all(24.0)).gap(12.0),
         vec![
             View::leaf("title", (), |ui, p| Label::add(ui, p, "Hey widget gallery")),
-            View::leaf("tabs", tab, move |ui, p| Tabs::add(ui, p, &TABS, tab, Callback::new(Msg::Tab))),
+            // Eleven tabs overflow a default window: the strip scrolls horizontally.
+            View::container(
+                "tabs-strip",
+                Style::row().scroll(true, false),
+                vec![View::leaf("tabs", tab, move |ui, p| Tabs::add(ui, p, &TABS, tab, Callback::new(Msg::Tab)))],
+            ),
             View::container("page", Style::column().padding(Insets::all(16.0)).gap(10.0), page(m)),
         ],
     )]
@@ -599,8 +704,16 @@ fn main() {
     let onest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/onest/Onest[wght].ttf");
     let arabic = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/notosansarabic/NotoSansArabic[wdth,wght].ttf");
     let hebrew = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/fonts/notosanshebrew/NotoSansHebrew[wdth,wght].ttf");
+    // `--tab <name>` opens a tab directly (handy for screenshots and QA).
+    let args: Vec<String> = std::env::args().collect();
+    let tab = args
+        .iter()
+        .position(|a| a == "--tab")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|name| TABS.iter().position(|t| t.eq_ignore_ascii_case(name)))
+        .unwrap_or(0);
     let model = Model {
-        tab: 0,
+        tab,
         last: "Press a button".into(),
         text: String::new(),
         notes: String::new(),
@@ -624,9 +737,25 @@ fn main() {
         rtl_check: true,
         rtl_slider: 35.0,
         dock: Dock::new(DockNode::split(Axis::Row, 0.52, DockNode::group([1, 2]), DockNode::group([3]))),
+        playing: false,
+        menu_open: false,
+        copied: false,
+        done: false,
+        ring: 35.0,
+        cues: 0,
+        last_cue: "Sound cues: drag the slider or click an icon".into(),
     };
     let _ = Size::new(0.0, 0.0);
-    if let Err(e) = App::new(model).update(update).view(view).font(onest).font(arabic).font(hebrew).title("Hey — gallery").run() {
+    if let Err(e) = App::new(model)
+        .update(update)
+        .view(view)
+        .on_sound(|cue| Some(Msg::Sound(cue)))
+        .font(onest)
+        .font(arabic)
+        .font(hebrew)
+        .title("Hey — gallery")
+        .run()
+    {
         eprintln!("error: {e}");
     }
 }

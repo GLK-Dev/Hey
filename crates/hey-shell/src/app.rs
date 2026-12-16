@@ -12,7 +12,7 @@ use hey_core::{MsgSink, Size, UiEvent};
 use hey_draw::{DisplayList, Viewport};
 use hey_style::Theme;
 use hey_text::{FontId, Fonts};
-use hey_widgets::{FrameStats, Ui, View};
+use hey_widgets::{FrameStats, SoundCue, Ui, View};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -169,6 +169,7 @@ type UpdateFn<M, Msg> = Box<dyn FnMut(&mut M, Msg) -> Command<Msg>>;
 type ViewFn<M, Msg> = Box<dyn Fn(&M) -> Vec<View<Msg>>>;
 type WindowViewFn<M, Msg> = Box<dyn Fn(WindowKey, &M) -> Vec<View<Msg>>>;
 type ClosedFn<Msg> = Box<dyn Fn(WindowKey) -> Msg>;
+type SoundFn<Msg> = Box<dyn Fn(SoundCue) -> Option<Msg>>;
 type EncodeFn<Msg> = Box<dyn Fn(&Msg) -> Option<String>>;
 type DecodeFn<Msg> = Box<dyn Fn(&str) -> Option<Msg>>;
 
@@ -242,6 +243,7 @@ pub struct App<M, Msg: Send + 'static> {
     started: Instant,
     /// `window` was given a non-default `clear`, which then wins over the theme background.
     clear_explicit: bool,
+    on_sound: Option<SoundFn<Msg>>,
 }
 
 type TtHooks<M, Msg> = (CloneFn<M>, LabelFn<Msg>);
@@ -281,6 +283,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             codec: None,
             started: Instant::now(),
             clear_explicit: false,
+            on_sound: None,
         }
     }
 
@@ -422,6 +425,14 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         self
     }
 
+    /// Turns procedural UI sound cues on and routes every cue through `f`; a `Some` result is
+    /// sent to `update` (for example to render it with `SoundSynth` or forward it to an audio
+    /// backend). Cues are still dropped under OS mute ([`Runtime::set_os_muted`]) and reduced motion.
+    pub fn on_sound(mut self, f: impl Fn(SoundCue) -> Option<Msg> + 'static) -> Self {
+        self.on_sound = Some(Box::new(f));
+        self
+    }
+
     /// Command run at startup (e.g. the initial load).
     pub fn init(mut self, cmd: Command<Msg>) -> Self {
         self.init = cmd;
@@ -447,7 +458,8 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
         let sink = MsgSink::new();
         let watch = self.theme_file.map(|(path, id)| ThemeWatch::new(path, id));
         let theme = watch.as_ref().and_then(|w| w.load().ok()).unwrap_or(self.theme);
-        let ui = Ui::new(theme, Arc::new(fonts), chain.clone(), sink.clone());
+        let mut ui = Ui::new(theme, Arc::new(fonts), chain.clone(), sink.clone());
+        ui.set_sound(self.on_sound.is_some());
         let (tx, rx) = mpsc::channel();
         let tt = self.time_travel.map(|(clone, label)| TimeTravel {
             history: vec![("init".to_string(), clone(&self.model))],
@@ -489,6 +501,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             first_frame: None,
             captured: None,
             replaying: false,
+            on_sound: self.on_sound,
         };
         rt.run_command(self.init);
         rt.rebuild();
@@ -621,6 +634,8 @@ pub struct Runtime<M, Msg: Send + 'static> {
     captured: Option<Vec<String>>,
     /// Drop external messages: a replay supplies them from the recording.
     replaying: bool,
+    /// Sound cue router from [`App::on_sound`].
+    on_sound: Option<SoundFn<Msg>>,
 }
 
 impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
@@ -672,6 +687,7 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
         }
         let mut ui = Ui::new(self.ui.env.theme.clone(), self.ui.env.fonts.clone(), self.chain.clone(), self.sink.clone());
         ui.set_scale(self.ui.scale());
+        ui.set_sound(self.on_sound.is_some());
         self.parked.insert(key, ui);
         self.opened.push((key, cfg));
         self.dirty = true;
@@ -786,6 +802,26 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
         any
     }
 
+    /// Tells every window's UI whether the OS output is muted; muted UIs post no sound cues.
+    pub fn set_os_muted(&mut self, muted: bool) {
+        self.ui.set_os_muted(muted);
+        for ui in self.parked.values_mut() {
+            ui.set_os_muted(muted);
+        }
+    }
+
+    /// Sends the focused window's pending sound cues through the [`App::on_sound`] router.
+    fn route_sound(&mut self) {
+        let Some(f) = &self.on_sound else { return };
+        let cues = self.ui.drain_sound_cues();
+        for cue in cues {
+            if let Some(m) = f(cue) {
+                self.sink.send(m);
+                self.dirty = true;
+            }
+        }
+    }
+
     /// Number of recorded messages (0 without `App::time_travel`).
     pub fn history_len(&self) -> usize {
         self.tt.as_ref().map_or(0, |t| t.history.len() - 1)
@@ -834,6 +870,8 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
             self.rebuild();
         }
         let list = self.ui.paint(size);
+        // Morph snaps are posted while painting; they reach `update` on the next pump.
+        self.route_sound();
         self.last_stats = RuntimeStats { frame: self.ui.stats(), ..std::mem::take(&mut self.acc) };
         list
     }
@@ -981,6 +1019,7 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
 
     fn event(&mut self, ev: UiEvent) -> bool {
         let handled = self.ui.event(&ev);
+        self.route_sound();
         handled | self.pump()
     }
 
@@ -1069,7 +1108,8 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
         // With a waker installed, background threads wake the loop themselves; without one
         // (a custom host), fall back to polling while tasks run.
         let unwakeable = self.waker.get().is_none() && self.in_flight.load(Ordering::SeqCst) > 0;
-        self.ui.animating() || self.parked.values().any(Ui::animating) || unwakeable
+        // Sound cues routed during paint leave messages in the sink for the next tick.
+        self.ui.animating() || self.parked.values().any(Ui::animating) || unwakeable || !self.sink.is_empty()
     }
 
     fn set_waker(&mut self, waker: Waker) {

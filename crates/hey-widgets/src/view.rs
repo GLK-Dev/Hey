@@ -2,6 +2,7 @@
 
 //! Declarative tree description and reconciliation (`reconcile`) with the live `Ui` by `Key`.
 
+use crate::magnetic::MagneticReticle;
 use crate::timeline::{ScrollTimeline, TimelineBinding, ViewTimeline};
 use crate::ui::{BuildQuery, ContainerQueryEntry, MorphSpec, Ui, Widget};
 use hey_core::{Key, NodeId};
@@ -67,6 +68,7 @@ pub struct View<Msg> {
     morph: Option<MorphSpec>,
     stagger: Option<Stagger>,
     timeline: Option<TimelineBinding>,
+    magnet: Option<MagneticReticle>,
 }
 
 /// Container marker in `Ui::keys` (a leaf hash is always odd, a widget container's is even and not 0).
@@ -88,12 +90,13 @@ impl<Msg: 'static> View<Msg> {
             morph: None,
             stagger: None,
             timeline: None,
+            magnet: None,
         }
     }
 
     /// Layout container with `style` around `children`.
     pub fn container(key: impl Into<Key>, style: Style, children: Vec<View<Msg>>) -> Self {
-        View { key: key.into(), kind: Kind::Container { style, children }, morph: None, stagger: None, timeline: None }
+        View { key: key.into(), kind: Kind::Container { style, children }, morph: None, stagger: None, timeline: None, magnet: None }
     }
 
     /// Component-level responsive container query: builds its child [`View`]s from the measured
@@ -101,7 +104,14 @@ impl<Msg: 'static> View<Msg> {
     /// resized [`crate::Splitter`] or [`crate::Dock`] panel) rather than the root window size,
     /// resolving in the same layout pass without a 1-frame lag.
     pub fn container_query(key: impl Into<Key>, style: Style, build: impl Fn(ContainerSize) -> Vec<View<Msg>> + 'static) -> Self {
-        View { key: key.into(), kind: Kind::ContainerQuery { style, build: Rc::new(build) }, morph: None, stagger: None, timeline: None }
+        View {
+            key: key.into(),
+            kind: Kind::ContainerQuery { style, build: Rc::new(build) },
+            morph: None,
+            stagger: None,
+            timeline: None,
+            magnet: None,
+        }
     }
 
     /// Container that also has a widget of its own, such as a splitter that drags the gap between
@@ -124,6 +134,7 @@ impl<Msg: 'static> View<Msg> {
             morph: None,
             stagger: None,
             timeline: None,
+            magnet: None,
         }
     }
 
@@ -206,6 +217,14 @@ impl<Msg: 'static> View<Msg> {
         self.timeline = Some(TimelineBinding::View(timeline));
         self
     }
+
+    /// Opts this node into a [`MagneticReticle`]: on hover its painted subtree is pulled 2–3 px
+    /// toward the pointer on a spring and wrapped in a soft aura, while layout and hit-testing stay
+    /// put. Bypassed under reduced motion.
+    pub fn magnetic(mut self, reticle: MagneticReticle) -> Self {
+        self.magnet = Some(reticle);
+        self
+    }
 }
 
 impl<Msg: 'static> Ui<Msg> {
@@ -228,6 +247,7 @@ impl<Msg: 'static> Ui<Msg> {
             let morph = v.morph;
             let stagger = v.stagger;
             let timeline = v.timeline;
+            let magnet = v.magnet;
             let found = pool.remove(&v.key).map(|id| (id, self.keys[&id].1));
             let id = match v.kind {
                 Kind::Leaf { hash, build } => {
@@ -339,6 +359,7 @@ impl<Msg: 'static> Ui<Msg> {
             };
             self.set_morph_spec(id, morph);
             self.set_timeline_binding(id, timeline);
+            self.set_magnetic(id, magnet);
             order.push(id);
         }
 

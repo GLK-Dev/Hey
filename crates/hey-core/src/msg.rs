@@ -36,6 +36,10 @@ impl<Msg> MsgSink<Msg> {
     pub fn drain(&self) -> Vec<Msg> {
         self.queue.borrow_mut().drain(..).collect()
     }
+    /// Number of queued messages.
+    pub fn len(&self) -> usize {
+        self.queue.borrow().len()
+    }
     /// `true` when no messages are queued.
     pub fn is_empty(&self) -> bool {
         self.queue.borrow().is_empty()
