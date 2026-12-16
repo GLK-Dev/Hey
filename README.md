@@ -7,7 +7,7 @@
   <a href="https://glk-dev.github.io/Hey/"><img src="https://img.shields.io/badge/site-glk--dev.github.io%2FHey-F5A623" alt="Website"></a>
   <a href="https://glk-dev.github.io/Hey/wiki/"><img src="https://img.shields.io/badge/docs-wiki-00E5FF" alt="Wiki"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-GUIL--1.0-blue" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.3.8-F5A623" alt="Version 0.3.8">
+  <img src="https://img.shields.io/badge/version-0.3.9-F5A623" alt="Version 0.3.9">
   <img src="https://img.shields.io/badge/rust-stable-orange" alt="Rust stable">
 </p>
 
@@ -17,7 +17,7 @@
 
 [Website](https://glk-dev.github.io/Hey/) · [Wiki](https://glk-dev.github.io/Hey/wiki/) · [Getting started](Docs/GETTING_STARTED.md) · [Cookbook](Docs/COOKBOOK.md) · [What's new](Docs/WHATS_NEW.md) · [Roadmap](Docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
 
-> **Status:** 0.3.8, pre-1.0. The API may change between minor versions (see the [API policy](Docs/API_POLICY.md)). The crates are not published to crates.io yet; use a path or git dependency.
+> **Status:** 0.3.9, pre-1.0. The API may change between minor versions (see the [API policy](Docs/API_POLICY.md)). The crates are not published to crates.io yet; use a path or git dependency.
 
 <p align="center">
   <img src="site/assets/screenshot-dark.png" alt="Gallery, dark theme" width="32%">
@@ -156,7 +156,7 @@ Windows is the primary target and the only platform with manual QA so far. Linux
 
 ## What's next
 
-0.3.4 shipped the desktop foundation track (`Table`, `TreeView`, menus, command palette, `Splitter`, 100k-row virtualization, CPU tile damage tracking, roving tab index, compositing layers & 2D transforms, full Oklab/layer layout morphing, 3-channel MSDF & spring variable typography, RTL polish, and pointer-draggable dock tabs). 0.3.5–0.3.6 added fluid SDF `GlassCluster` smooth-union droplets, 2D perceptual OKLCH `MeshGradient` backdrops, shared spatial `LightRig` border illumination, component-level `View::container_query`, declarative `ScrollTimeline` / `ViewTimeline`, collision-aware `Anchor` positioning, and `View::morph_exit` + `Stagger` choreography. 0.3.7 added parametric `VectorMachine` icons with spring *Magic Replace* morphing and trim paths, the `MagneticReticle` pointer pull, and zero-asset procedural UI sound cues (`SoundSynth`, `App::on_sound`). 0.3.8 added `View::memo` subtree skipping, multi-stroke keychords, the parameterized `OmniBar`, an infinite `NodeGraph` canvas with minimap, a multi-track `TimelineScrubber` and a virtualized `DiffView`. Next: `0.3.9` adds streaming `A2UI` agentic UI and a Live DevTools Studio; `0.4.x` brings touch, pen and adaptive tablet input; `0.5.0`–`0.8.0` cover charts, desktop OS integration, reliability gates and the API freeze before `1.0`. See the [roadmap](Docs/ROADMAP.md).
+0.3.4 shipped the desktop foundation track (`Table`, `TreeView`, menus, command palette, `Splitter`, 100k-row virtualization, CPU tile damage tracking, roving tab index, compositing layers & 2D transforms, full Oklab/layer layout morphing, 3-channel MSDF & spring variable typography, RTL polish, and pointer-draggable dock tabs). 0.3.5–0.3.6 added fluid SDF `GlassCluster` smooth-union droplets, 2D perceptual OKLCH `MeshGradient` backdrops, shared spatial `LightRig` border illumination, component-level `View::container_query`, declarative `ScrollTimeline` / `ViewTimeline`, collision-aware `Anchor` positioning, and `View::morph_exit` + `Stagger` choreography. 0.3.7 added parametric `VectorMachine` icons with spring *Magic Replace* morphing and trim paths, the `MagneticReticle` pointer pull, and zero-asset procedural UI sound cues (`SoundSynth`, `App::on_sound`). 0.3.8 added `View::memo` subtree skipping, multi-stroke keychords, the parameterized `OmniBar`, an infinite `NodeGraph` canvas with minimap, a multi-track `TimelineScrubber` and a virtualized `DiffView`. 0.3.9 added streaming `A2UI` agentic surfaces with Human-in-the-Loop approval gates over MCP and the Live DevTools Studio (widget picker, dirty-tile heatmap, live OKLCH theme knobs, `#[test]` generation). Next: `0.4.x` brings touch, pen and adaptive tablet input; `0.5.0`–`0.8.0` cover charts, desktop OS integration, reliability gates and the API freeze before `1.0`. See the [roadmap](Docs/ROADMAP.md).
 
 ## Contributing
 

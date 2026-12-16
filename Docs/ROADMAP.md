@@ -242,6 +242,8 @@ Goal: turn `hey-agent` and the built-in `Ctrl+Shift+F10` inspector into a stream
 
 Acceptance: an end-to-end `hey-agent` test streams a multi-widget `A2UI` surface incrementally, pauses at a Human-in-the-Loop approval gate, and resumes on user confirmation; DevTools Studio round-trips a live-tuned theme to valid `themes.json` and generates a compiling `hey-test` regression snippet.
 
+Status: released in `0.3.9` (2026-12-16). `hey_agent::A2uiSession` with `JsonlDecoder` and the MCP `a2ui_stream` tool (tests: `crates/hey-agent/tests/a2ui_039.rs`); the Studio lives in `hey-widgets` (`ui/studio.rs`, `devtools.rs`), `hey-style` (`ThemeTuning`) and `hey-shell` (`DEVTOOLS`, `devtools` feature), tests: `crates/hey-test/tests/devtools_039.rs` with a compiled golden of a generated test. The filmstrip is painted by `Ui` itself rather than a `TimelineScrubber` widget, so it works over any app regardless of its `Msg` type.
+
 ## Tablet and touch track (0.4.x)
 
 Source of truth: `design/tablet/` (17 boards in three themes, `design-system-tokens.json`, 16 motion clips). Targets: Windows tablets and 2-in-1 devices, Linux touch screens (Wayland), then Android once `hey-shell` has a second backend. HeOS is a separate project with its own repository. The design comes from there, but this repository takes only the part any app needs: touch, pen, adaptive layout, on-screen keyboard, and tablet-sized widgets. HeOS-specific screens (lock, home, quick settings, boot) belong to the HeOS repository, which depends on Hey.

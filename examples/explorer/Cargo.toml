@@ -1,6 +1,6 @@
 [package]
 name = "explorer"
-version = "0.3.8"
+version = "0.3.9"
 edition = "2021"
 publish = false
 description = "A file browser built only from Hey's library widgets"

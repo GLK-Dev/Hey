@@ -1,6 +1,6 @@
 [package]
 name = "counter"
-version = "0.3.8"
+version = "0.3.9"
 edition = "2021"
 publish = false
 description = "Minimal MVU example on Hey: a counter"

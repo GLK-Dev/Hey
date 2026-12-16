@@ -10,7 +10,7 @@ repository.workspace = true
 description = "Design tokens and themes for the Hey UI framework"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.3.8" }
+hey-core = { path = "../hey-core", version = "0.3.9" }
 serde_json = { workspace = true }
 
 [[bin]]
