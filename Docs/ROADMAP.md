@@ -234,8 +234,8 @@ Acceptance: benchmark confirms `View::memo` skips unchanged 5,000-node subtrees 
 
 Goal: turn `hey-agent` and the built-in `Ctrl+Shift+F10` inspector into a streaming agentic UI runtime and live visual design studio.
 
-- [ ] Streaming `A2UI` / `AG-UI` generative UI protocol (`hey-agent`): incremental JSONL delta streaming over MCP where AI agents stream native Hey layouts (`Table`, `NodeGraph`, `GlassPanel`, forms, `VariableLabel`) token-by-token with spring mount morphing, two-way typed data-model bindings, and *Human-in-the-Loop Approval Gates* (visual `DiffView` preview overlay before an agent executes gated actions).
-- [ ] Interactive Live DevTools Studio (`Ctrl+Shift+F10` upgrade, feature-gated for release builds):
+- [x] Streaming `A2UI` / `AG-UI` generative UI protocol (`hey-agent`): incremental JSONL delta streaming over MCP where AI agents stream native Hey layouts (`Table`, `NodeGraph`, `GlassPanel`, forms, `VariableLabel`) token-by-token with spring mount morphing, two-way typed data-model bindings, and *Human-in-the-Loop Approval Gates* (visual `DiffView` preview overlay before an agent executes gated actions).
+- [x] Interactive Live DevTools Studio (`Ctrl+Shift+F10` upgrade, feature-gated for release builds):
   - Click-to-pick widget picker with live flex-constraint & margin/padding box-model overlay, per-widget APCA `Lc` contrast badge, and real-time 64×64 dirty-tile heatmap.
   - Live **OKLCH Theme & Spring Studio**: interactive sliders for accent hue/chroma, chamfer radii, optical material IOR/dispersion, and `Spring` response/damping with 1-click JSON export to `themes.json`.
   - Visual **Time-Travel Filmstrip & Test Codegen**: scrub `App::time_travel()` snapshots on `TimelineScrubber` and export any recorded interaction sequence directly into a runnable `#[test]` using `hey-test`.

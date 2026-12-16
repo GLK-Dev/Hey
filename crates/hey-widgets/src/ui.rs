@@ -22,6 +22,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 mod inspect;
+mod studio;
+pub use studio::{StudioAction, StudioLayout, HEAT_TILE};
 
 /// Paint/measure context shared by all widgets.
 pub struct Env {
@@ -1874,6 +1876,11 @@ impl<Msg: 'static> Ui<Msg> {
         }
         let converted = self.to_logical(ev);
         let ev = converted.as_ref().unwrap_or(ev);
+        if self.inspector.is_some() {
+            if let Some(handled) = self.studio_event(ev) {
+                return handled;
+            }
+        }
         let light_dirty = match ev {
             UiEvent::PointerMove { pos } => {
                 let mut rig = self.env.light_rig.get();

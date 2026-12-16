@@ -12,7 +12,7 @@ use hey_core::{MsgSink, Size, UiEvent};
 use hey_draw::{DisplayList, Viewport};
 use hey_style::Theme;
 use hey_text::{FontId, Fonts};
-use hey_widgets::{FrameStats, SoundCue, Ui, View};
+use hey_widgets::{FrameStats, SoundCue, StudioAction, Ui, View};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -476,6 +476,7 @@ impl<M: 'static, Msg: Send + 'static> App<M, Msg> {
             on_window_closed: self.on_window_closed,
             chain,
             parked: HashMap::new(),
+            devlog: Vec::new(),
             current: MAIN_WINDOW,
             opened: Vec::new(),
             closed: Vec::new(),
@@ -636,6 +637,8 @@ pub struct Runtime<M, Msg: Send + 'static> {
     replaying: bool,
     /// Sound cue router from [`App::on_sound`].
     on_sound: Option<SoundFn<Msg>>,
+    /// DevTools Studio input log: `(history length before the event, logical event)`.
+    devlog: Vec<(usize, UiEvent)>,
 }
 
 impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
@@ -869,6 +872,9 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
         if self.dirty {
             self.rebuild();
         }
+        if self.ui.studio_enabled() {
+            self.ui.set_studio_history(self.history_len(), self.history_cursor());
+        }
         let list = self.ui.paint(size);
         // Morph snaps are posted while painting; they reach `update` on the next pump.
         self.route_sound();
@@ -968,6 +974,137 @@ impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
     }
 }
 
+/// Whether the DevTools Studio is compiled in: debug builds, or release builds with the
+/// `devtools` feature.
+pub const DEVTOOLS: bool = cfg!(debug_assertions) || cfg!(feature = "devtools");
+
+/// Most input events the DevTools log keeps for test generation.
+const DEVLOG_CAP: usize = 10_000;
+
+/// Most labels a generated test asserts.
+const CODEGEN_LABELS: usize = 6;
+
+impl<M: 'static, Msg: Send + 'static> Runtime<M, Msg> {
+    /// Opens or closes the DevTools Studio (and the inspector under it), as `Ctrl+Shift+F10`
+    /// does. `false` when the studio is not compiled in (see [`DEVTOOLS`]).
+    pub fn set_devtools(&mut self, on: bool) -> bool {
+        if !DEVTOOLS {
+            return false;
+        }
+        self.ui.set_inspector(on);
+        self.ui.set_studio(on);
+        self.dirty = true;
+        true
+    }
+
+    fn log_event(&mut self, ev: &UiEvent) {
+        let scale = self.ui.scale() as f32;
+        let s = |p: hey_core::Point| hey_core::Point::new(p.x / scale, p.y / scale);
+        let logical = match ev {
+            UiEvent::PointerMove { pos } => UiEvent::PointerMove { pos: s(*pos) },
+            UiEvent::PointerDown { pos, button } => UiEvent::PointerDown { pos: s(*pos), button: *button },
+            UiEvent::PointerUp { pos, button } => UiEvent::PointerUp { pos: s(*pos), button: *button },
+            UiEvent::Wheel { pos, dx, dy } => UiEvent::Wheel { pos: s(*pos), dx: dx / scale, dy: dy / scale },
+            UiEvent::KeyDown { .. } | UiEvent::KeyUp { .. } | UiEvent::Text(_) | UiEvent::PointerLeave => ev.clone(),
+            _ => return,
+        };
+        // Input aimed at the studio panel is not part of the app's interaction.
+        let pos = match &logical {
+            UiEvent::PointerMove { pos }
+            | UiEvent::PointerDown { pos, .. }
+            | UiEvent::PointerUp { pos, .. }
+            | UiEvent::Wheel { pos, .. } => Some(*pos),
+            _ => None,
+        };
+        if let (Some(p), Some(l)) = (pos, self.ui.studio_layout()) {
+            if l.panel.contains(p) {
+                return;
+            }
+        }
+        self.devlog.push((self.history_len(), logical));
+        if self.devlog.len() > DEVLOG_CAP {
+            self.devlog.drain(..DEVLOG_CAP / 10);
+        }
+    }
+
+    /// A `hey-test` `#[test]` named `name` that replays the input recorded up to the shown
+    /// time-travel snapshot through the runtime built by `app_expr` (e.g. `build_app()`) and
+    /// asserts up to six accessibility labels that are unique and visible now.
+    pub fn devtools_test(&self, name: &str, app_expr: &str) -> String {
+        let scale = self.ui.scale() as f32;
+        let size = (self.size.w / scale, self.size.h / scale);
+        let mut g = hey_widgets::TestCodegen::new(name, app_expr, size);
+        let (len, cursor) = (self.history_len(), self.history_cursor());
+        for (at, ev) in &self.devlog {
+            if cursor == len || *at < cursor {
+                g.event(ev);
+            }
+        }
+        let view = hey_core::Rect::new(0.0, 0.0, size.0, size.1);
+        let tree = self.ui.a11y_tree();
+        let mut n = 0;
+        for node in &tree.nodes {
+            let (r, label) = (node.rect, node.a11y.label.as_str());
+            let visible = r.w > 0.0 && r.h > 0.0 && view.contains(hey_core::Point::new(r.x + r.w * 0.5, r.y + r.h * 0.5));
+            let unique = tree.nodes.iter().filter(|o| o.a11y.label == label).count() == 1;
+            if n < CODEGEN_LABELS && !label.trim().is_empty() && visible && unique {
+                g.expect_label(label);
+                n += 1;
+            }
+        }
+        g.render()
+    }
+
+    /// Directory DevTools exports go to: `$HEY_DEVTOOLS_DIR`, else `target/hey-devtools`.
+    pub fn devtools_dir() -> std::path::PathBuf {
+        std::env::var_os("HEY_DEVTOOLS_DIR")
+            .map_or_else(|| std::path::PathBuf::from("target").join("hey-devtools"), std::path::PathBuf::from)
+    }
+
+    fn devtools_write(name: &str, text: &str) -> String {
+        let dir = Self::devtools_dir();
+        let path = dir.join(name);
+        match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text)) {
+            Ok(()) => format!("Wrote {}", path.display()),
+            Err(e) => format!("{}: {e}", path.display()),
+        }
+    }
+
+    /// Performs the studio panel's requests. `true` when something changed.
+    fn studio_actions(&mut self) -> bool {
+        let actions = self.ui.take_studio_actions();
+        let any = !actions.is_empty();
+        for a in actions {
+            match a {
+                StudioAction::ThemeChanged => {
+                    let t = self.ui.env.theme.clone();
+                    for ui in self.parked.values_mut() {
+                        ui.set_theme(t.clone());
+                    }
+                    self.dirty = true;
+                }
+                StudioAction::Seek(i) => {
+                    self.seek(i);
+                }
+                StudioAction::ExportTheme => {
+                    let status = match self.ui.export_studio_theme("studio") {
+                        Some(json) => Self::devtools_write("themes.json", &json),
+                        None => "Studio is closed".into(),
+                    };
+                    self.ui.set_studio_status(status);
+                }
+                StudioAction::GenerateTest => {
+                    let code = self.devtools_test("recorded_interaction", "build_app()");
+                    let status = Self::devtools_write("recorded_test.rs", &code);
+                    self.ui.set_studio_status(status);
+                }
+                _ => {}
+            }
+        }
+        any
+    }
+}
+
 impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
     fn focus_window(&mut self, key: WindowKey) {
         self.focus(key);
@@ -1018,9 +1155,13 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
     }
 
     fn event(&mut self, ev: UiEvent) -> bool {
+        if DEVTOOLS {
+            self.log_event(&ev);
+        }
         let handled = self.ui.event(&ev);
+        let studio = self.ui.studio_enabled() && self.studio_actions();
         self.route_sound();
-        handled | self.pump()
+        handled | studio | self.pump()
     }
 
     fn appearance_changed(&mut self, a: hey_style::Appearance) -> bool {
@@ -1051,7 +1192,11 @@ impl<M: 'static, Msg: Send + 'static> ShellApp for Runtime<M, Msg> {
         if snapshot {
             self.ui.inspector_snapshot()
         } else {
-            self.ui.set_inspector(!self.ui.inspector_enabled());
+            let on = !self.ui.inspector_enabled();
+            self.ui.set_inspector(on);
+            if DEVTOOLS {
+                self.ui.set_studio(on);
+            }
             true
         }
     }

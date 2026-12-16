@@ -33,6 +33,8 @@ default = ["gpu"]
 gpu = ["dep:hey-render-gpu"]
 # Prints per-frame span timings (`frame`, `app_draw`, `render`, `ui_paint`) to stderr; filter with `RUST_LOG`.
 profiling = ["dep:tracing-subscriber"]
+# Compiles the DevTools Studio (Ctrl+Shift+F10) into release builds; debug builds always have it.
+devtools = []
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_System_Registry", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }

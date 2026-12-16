@@ -21,7 +21,7 @@ mod input;
 /// Version of the Hey framework (the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use app::{App, Command, MsgSender, Runtime, RuntimeStats, Seek, TaskState};
+pub use app::{App, Command, MsgSender, Runtime, RuntimeStats, Seek, TaskState, DEVTOOLS};
 pub use clipboard::{install_system_clipboard, SystemClipboard};
 pub use dialog::{confirm, message, open_file, open_files, pick_folder, save_file};
 pub use error::Error;
@@ -148,7 +148,8 @@ pub trait ShellApp {
         false
     }
 
-    /// Dev hotkeys: Ctrl+Shift+F10 toggles the display-list inspector (`snapshot == false`),
+    /// Dev hotkeys: Ctrl+Shift+F10 toggles the display-list inspector and, where compiled in, the
+    /// DevTools Studio (`snapshot == false`);
     /// Ctrl+Shift+F9 pins the current frame as its diff baseline (`snapshot == true`).
     /// `true` requests a redraw.
     fn inspector_key(&mut self, _snapshot: bool) -> bool {

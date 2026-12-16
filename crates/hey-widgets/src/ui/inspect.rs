@@ -6,7 +6,7 @@
 use super::Ui;
 use crate::overlay::{panel, push_text};
 use hey_core::{NodeId, Point, Rect, Size};
-use hey_draw::{Border, DisplayList, DrawCmd};
+use hey_draw::DisplayList;
 
 /// Inspector state, present only while enabled.
 #[derive(Default)]
@@ -15,6 +15,14 @@ pub(crate) struct Inspector {
     pub(crate) last: DisplayList,
     /// Frame pinned as the diff baseline.
     pub(crate) snapshot: Option<DisplayList>,
+    /// Widget pinned with Alt+click (or [`Ui::inspector_pick`]).
+    pub(crate) picked: Option<NodeId>,
+    /// Swallow the pointer-up that follows an Alt+click pick.
+    pub(crate) swallow_up: bool,
+    /// Dirty-tile heatmap.
+    pub(crate) heat: super::studio::Heat,
+    /// The DevTools Studio panel, while open.
+    pub(crate) studio: Option<super::studio::Studio>,
 }
 
 impl<Msg: 'static> Ui<Msg> {
@@ -67,7 +75,7 @@ impl<Msg: 'static> Ui<Msg> {
     /// Lines (`- old` / `+ new`) that differ between the snapshot and the last frame.
     pub fn inspector_diff(&self) -> Vec<String> {
         match &self.inspector {
-            Some(Inspector { last, snapshot: Some(s) }) => s.diff(last),
+            Some(Inspector { last, snapshot: Some(s), .. }) => s.diff(last),
             _ => Vec::new(),
         }
     }
@@ -122,19 +130,12 @@ impl<Msg: 'static> Ui<Msg> {
         if let Some(d) = diff {
             lines.push(format!("{d} changed vs snapshot"));
         }
+        if let Some(id) = self.paint_studio(viewport, out) {
+            lines.extend(self.inspect_node(id));
+            lines.extend(self.studio_lines(id));
+        }
         let env = self.env.clone();
         let p = &env.theme.palette;
-        if let Some(id) = self.hover {
-            let r = self.tree.rect(id);
-            out.push(DrawCmd::Rect {
-                rect: r,
-                fill: hey_core::Color::rgba(p.focus.r, p.focus.g, p.focus.b, 40),
-                border: Some(Border { width: 1.0, color: p.focus }),
-                chamfer: 0.0,
-                shadow: None,
-            });
-            lines.extend(self.inspect_node(id));
-        }
         let line_h = env.font_px * 1.4;
         let (w, h) = (340.0, line_h * lines.len() as f32 + 12.0);
         let panel_rect = Rect::new((viewport.w - w - 8.0).max(0.0), 8.0, w, h);
@@ -142,5 +143,6 @@ impl<Msg: 'static> Ui<Msg> {
         for (i, l) in lines.iter().enumerate() {
             push_text(&env, l, Point::new(panel_rect.x + 8.0, panel_rect.y + 6.0 + i as f32 * line_h), p.text, out);
         }
+        self.paint_studio_panel(out);
     }
 }

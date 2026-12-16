@@ -547,7 +547,13 @@ impl<Msg: 'static> Widget<Msg> for ScrubWidget<Msg> {
             if major {
                 out.push(DrawCmd::fill(Rect::new(x, rect.y + self.ruler_h * 0.45, 1.0, self.ruler_h * 0.55), p.text_muted));
                 out.push(DrawCmd::fill(Rect::new(x, rect.y + self.ruler_h, 1.0, rect.h - self.ruler_h), p.line.with_alpha(80)));
-                push_text(env, &self.unit.label(t, tick), Point::new(x + 4.0, rect.y + (self.ruler_h - self.text_h) / 2.0 - 2.0), p.text_muted, out);
+                push_text(
+                    env,
+                    &self.unit.label(t, tick),
+                    Point::new(x + 4.0, rect.y + (self.ruler_h - self.text_h) / 2.0 - 2.0),
+                    p.text_muted,
+                    out,
+                );
             } else {
                 out.push(DrawCmd::fill(Rect::new(x, rect.y + self.ruler_h * 0.75, 1.0, self.ruler_h * 0.25), p.line));
             }

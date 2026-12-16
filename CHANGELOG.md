@@ -4,6 +4,10 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- **Streaming `A2UI` (`0.3.9`)**: `hey_agent::A2uiSession` decodes chunked JSONL (`JsonlDecoder`, lines bounded by `MAX_LINE_BYTES`) into typed `A2uiDelta`s (`begin`, `block`, `text`, `row`, `data`, `gate`, `end`, `remove`) and builds a `GenerativeDeck` incrementally; cards and blocks mount with spring morphs and show "Streaming..." until `end`. A `gate` delta is a Human-in-the-Loop approval gate: later deltas for that card are held (up to `MAX_HELD_DELTAS`) behind a panel with a `DiffView` preview; approving replays them, rejecting drops them. Text fields are two-way bound, and user edits, actions and gate decisions are queued as JSON for the agent (`drain_outbox`). The MCP server gains an `a2ui_stream { jsonl }` tool that dispatches the `a2ui.stream` action.
+- **Live DevTools Studio (`0.3.9`)**: `Ctrl+Shift+F10` now opens the Studio over the inspector in debug builds and in release builds with the new `hey-shell` `devtools` feature (`hey_shell::DEVTOOLS`, `Runtime::set_devtools`). Alt+click pins a widget (`Ui::inspector_pick`) and shows its margin/padding/content box model, its layout constraints and an APCA `Lc` badge (`Ui::apca_badge`); a decaying 64 px dirty-tile heatmap shows what each frame repaints. The docked panel has sliders for the OKLCH accent, chamfer radii, glass IOR/dispersion and spring response/damping (`hey_style::ThemeTuning`, `TUNING_KNOBS`) applied live to every window, a time-travel filmstrip, and buttons that write `themes.json` (with a `studio` block that `ThemeTuning::from_themes_json` reads back) and a `recorded_test.rs` to `target/hey-devtools` (or `$HEY_DEVTOOLS_DIR`). Generated tests (`Runtime::devtools_test`, `hey_widgets::TestCodegen`) replay the input recorded up to the shown snapshot through `hey_test::TestApp` and assert visible accessibility labels.
+
 ## [0.3.8] - 2026-12-16
 
 ### Added

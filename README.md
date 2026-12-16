@@ -45,7 +45,7 @@
 
 ### Tooling
 
-- **Developer tools built in.** Time-travel debugging (`App::time_travel()`, Ctrl+Shift+Left/Right), an inspector overlay (Ctrl+Shift+F10), session recording (Ctrl+Shift+F11) with bit-exact headless replay, frame statistics, and headless screenshots with `Ui::render_png`.
+- **Developer tools built in.** Time-travel debugging (`App::time_travel()`, Ctrl+Shift+Left/Right), an inspector and DevTools Studio (Ctrl+Shift+F10: widget picker with box model and APCA badges, dirty-tile heatmap, live OKLCH theme knobs with `themes.json` export, `#[test]` generation from recorded input), session recording (Ctrl+Shift+F11) with bit-exact headless replay, frame statistics, and headless screenshots with `Ui::render_png`.
 - **Testable.** `hey-test` simulates clicks, typing and keys and compares golden screenshots byte for byte; `TestApp` drives a whole MVU app headlessly, background tasks and timers included, without sleeping.
 - **Quality gates.** Accessibility lints (`Harness::audit`: names, target sizes, keyboard reachability, focus order), layout lints (`audit_layout`: clipping, overlaps), checks rerun at 100/150/200 % text scale and in both directions, design-token validation with CSS and Figma export, and pseudo-localization (`HEY_PSEUDO_LOCALE=1`).
 - **Accessibility.** An AccessKit tree is built from the widgets.
