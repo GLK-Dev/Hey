@@ -14,6 +14,7 @@ mod clipboard;
 mod controls;
 mod date;
 mod dock;
+mod keychord;
 mod list;
 mod magnetic;
 mod menu;
@@ -44,6 +45,7 @@ pub use dock::{dock_view, dock_view_interactive, Dock, DockEvent, DockNode, Drop
 /// Parametric stroke geometry re-exported from `hey-icons` for [`VectorMachine`] states.
 pub use hey_icons::vector::{Outline, TrimPath, VectorIcon, VectorPath};
 pub use hey_layout::ContainerSize;
+pub use keychord::{KeyBinding, KeyMap, Keychord, CHORD_HINT_DELAY_MS};
 pub use list::List;
 pub use magnetic::MagneticReticle;
 pub use menu::{ContextMenu, MenuBar, MenuItem, Shortcut};

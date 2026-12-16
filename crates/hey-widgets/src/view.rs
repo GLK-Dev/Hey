@@ -14,12 +14,14 @@ use std::rc::Rc;
 
 type Build<Msg> = Box<dyn FnOnce(&mut Ui<Msg>, NodeId) -> NodeId>;
 type BuildWidget<Msg> = Box<dyn FnOnce(&mut Ui<Msg>) -> Box<dyn Widget<Msg>>>;
+type BuildMemo<Msg> = Box<dyn FnOnce() -> Vec<View<Msg>>>;
 
 enum Kind<Msg> {
     Leaf { hash: u64, build: Build<Msg> },
     Container { style: Style, children: Vec<View<Msg>> },
     ContainerQuery { style: Style, build: BuildQuery<Msg> },
     Widget { style: Style, hash: u64, build: BuildWidget<Msg>, children: Vec<View<Msg>> },
+    Memo { style: Style, deps: u64, build: BuildMemo<Msg> },
 }
 
 /// Index-based spring stagger specification (`Stagger::ms(dt)`) for mounting or reordering
@@ -131,6 +133,27 @@ impl<Msg: 'static> View<Msg> {
         View {
             key: key.into(),
             kind: Kind::Widget { style, hash: h.finish(), build, children },
+            morph: None,
+            stagger: None,
+            timeline: None,
+            magnet: None,
+        }
+    }
+
+    /// Memoized layout container with `style`: `build` runs (and its child [`View`]s are allocated
+    /// and reconciled) only when the hash of `deps` differs from the one the live node was built
+    /// with, or when the theme changed. Otherwise the whole subtree is kept as is, with its state,
+    /// in O(1). `deps` must cover everything `build` reads; callbacks are fine to capture.
+    ///
+    /// ```ignore
+    /// View::memo("sidebar", Style::column(), (&m.files, m.selected), move || sidebar(files, selected))
+    /// ```
+    pub fn memo(key: impl Into<Key>, style: Style, deps: impl Hash, build: impl FnOnce() -> Vec<View<Msg>> + 'static) -> Self {
+        let mut h = DefaultHasher::new();
+        deps.hash(&mut h);
+        View {
+            key: key.into(),
+            kind: Kind::Memo { style, deps: h.finish(), build: Box::new(build) },
             morph: None,
             stagger: None,
             timeline: None,
@@ -293,11 +316,43 @@ impl<Msg: 'static> Ui<Msg> {
                         }
                     };
                     self.container_queries.remove(&id);
+                    self.memos.remove(&id);
                     let children = match stagger {
                         Some(s) => s.apply(children),
                         None => children,
                     };
                     self.reconcile(id, children);
+                    id
+                }
+                Kind::Memo { style, deps, build } => {
+                    // Leaves inside capture the theme at build time, so a theme change invalidates too.
+                    let deps = deps ^ self.theme_gen.rotate_left(17);
+                    let (id, kept) = match found {
+                        Some((id, CONTAINER)) => {
+                            self.tree.set_style(id, style);
+                            (id, self.memos.get(&id) == Some(&deps))
+                        }
+                        other => {
+                            if let Some((old_id, _)) = other {
+                                self.remove_subtree(old_id);
+                            }
+                            let id = self.add_container(parent, style);
+                            self.keys.insert(id, (v.key, CONTAINER));
+                            (id, false)
+                        }
+                    };
+                    self.container_queries.remove(&id);
+                    if kept {
+                        self.memo_skips += 1;
+                    } else {
+                        let children = build();
+                        let children = match stagger {
+                            Some(s) => s.apply(children),
+                            None => children,
+                        };
+                        self.reconcile(id, children);
+                        self.memos.insert(id, deps);
+                    }
                     id
                 }
                 Kind::ContainerQuery { style, build } => {
@@ -315,6 +370,7 @@ impl<Msg: 'static> Ui<Msg> {
                             id
                         }
                     };
+                    self.memos.remove(&id);
                     let seed_size =
                         self.container_queries.get(&id).and_then(|e| e.last_size).unwrap_or_else(|| self.tree.enclosing_container_size(id));
                     let raw_children = build(seed_size);
@@ -349,6 +405,7 @@ impl<Msg: 'static> Ui<Msg> {
                         }
                     };
                     self.container_queries.remove(&id);
+                    self.memos.remove(&id);
                     let children = match stagger {
                         Some(s) => s.apply(children),
                         None => children,

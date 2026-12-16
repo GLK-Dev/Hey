@@ -2,7 +2,9 @@
 
 use crate::a11y::{A11y, A11yAction, A11yNode, A11yTree};
 use crate::anchor::{Anchor, AnchorTarget, ResolvedAnchor};
+use crate::keychord::{ChordHints, KeyBinding, CHORD_HINT_DELAY_MS};
 use crate::magnetic::{MagnetState, MagneticReticle};
+use crate::menu::Shortcut;
 use crate::scrollbar::{self, Bar};
 use crate::sound::{SoundBus, SoundCue, MAX_QUEUED_CUES};
 use crate::timeline::{TimelineBinding, TimelineEffects, ViewTimeline};
@@ -270,6 +272,11 @@ pub trait Widget<Msg> {
     fn shortcut(&mut self, _env: &Env, _rect: Rect, _code: &str, _mods: Modifiers, _sink: &MsgSink<Msg>) -> bool {
         false
     }
+    /// Multi-stroke key chords this widget contributes window-wide (see [`crate::KeyMap`]). Like
+    /// shortcuts, they only see keys the focused widget did not handle.
+    fn keychords(&self) -> &[KeyBinding<Msg>] {
+        &[]
+    }
     /// Context menu request: a right click at `pos`, or Shift+F10 / the Menu key on the focused
     /// widget (then `pos` is near its top start corner). The widget under the pointer is asked
     /// first, then its ancestors, until one returns `true`.
@@ -290,6 +297,15 @@ pub enum OverlayKind {
     Modal,
     /// Tooltip; does not take input.
     Tooltip,
+}
+
+/// A chord prefix waiting for its next stroke.
+struct PendingChord {
+    strokes: Vec<Shortcut>,
+    /// [`Env::clock_ms`] when the last stroke landed.
+    since_ms: f64,
+    /// The leader-key hint overlay, once [`CHORD_HINT_DELAY_MS`] has passed.
+    hint: Option<OverlayId>,
 }
 
 /// Handle of an open overlay.
@@ -442,6 +458,10 @@ pub struct Ui<Msg> {
     scrolls: HashMap<NodeId, (Scroller, Scroller)>,
     /// Component-level responsive container queries (`View::container_query`).
     pub(crate) container_queries: HashMap<NodeId, ContainerQueryEntry<Msg>>,
+    /// Dependency hash of each memoized subtree (`View::memo`); a match skips its rebuild.
+    pub(crate) memos: HashMap<NodeId, u64>,
+    /// Memoized subtrees skipped since the UI was created (see [`Ui::memo_skips`]).
+    pub(crate) memo_skips: u64,
     /// Declarative scroll-driven and viewport intersection timelines (`ScrollTimeline`, `ViewTimeline`).
     timelines: HashMap<NodeId, TimelineBinding>,
     /// Magnetic pointer reticles (`View::magnetic`): spring pull and aura per node.
@@ -466,6 +486,8 @@ pub struct Ui<Msg> {
     focus_fx: Option<(NodeId, f32)>,
     /// Alt went down with no overlay open and nothing else happened since: its release is a tap.
     alt_tap: bool,
+    /// Strokes of a chord typed so far, when they are a strict prefix of some [`crate::KeyMap`] chord.
+    chord: Option<PendingChord>,
     /// A shortcut took the last key or it opened or closed an overlay: its text is not typed.
     eat_text: bool,
     /// A shortcut handled the current event.
@@ -607,6 +629,8 @@ impl<Msg: 'static> Ui<Msg> {
             smooth_scroll: false,
             scrolls: HashMap::new(),
             container_queries: HashMap::new(),
+            memos: HashMap::new(),
+            memo_skips: 0,
             timelines: HashMap::new(),
             magnets: HashMap::new(),
             morph_nodes: HashMap::new(),
@@ -619,6 +643,7 @@ impl<Msg: 'static> Ui<Msg> {
             hover_fx: None,
             focus_fx: None,
             alt_tap: false,
+            chord: None,
             eat_text: false,
             shortcut_hit: false,
             queue: Overlays(Rc::new(RefCell::new(Queue { next: 0, open: Vec::new(), close: Vec::new(), viewport: Size::new(0.0, 0.0) }))),
@@ -1221,6 +1246,7 @@ impl<Msg: 'static> Ui<Msg> {
             self.keys.remove(n);
             self.morph_nodes.remove(n);
             self.container_queries.remove(n);
+            self.memos.remove(n);
             self.timelines.remove(n);
             self.magnets.remove(n);
             if self.hover == Some(*n) {
@@ -1292,13 +1318,15 @@ impl<Msg: 'static> Ui<Msg> {
             *e += dt_ms;
         }
         self.env.clock.set(self.env.clock.get() + dt_ms as f64);
+        self.show_chord_hints();
         self.animating()
     }
 
     /// True while anything moves: a transition (see [`Ui::transitioning`]) or a looping
     /// animation such as an indeterminate progress bar. Keep requesting frames while true.
     pub fn animating(&self) -> bool {
-        self.transitioning() || self.looping()
+        // A chord prefix keeps the clock running until its hint overlay is up.
+        self.transitioning() || self.looping() || self.chord.as_ref().is_some_and(|c| c.hint.is_none())
     }
 
     /// True while a looping animation runs: a [`Widget::ticking`] widget is present and the
@@ -1443,6 +1471,12 @@ impl<Msg: 'static> Ui<Msg> {
     /// Posts a sound cue from app code (see [`Env::cue`]).
     pub fn cue(&self, cue: SoundCue) {
         self.env.cue(cue);
+    }
+
+    /// Number of memoized subtrees ([`crate::View::memo`]) whose rebuild was skipped because their
+    /// dependencies matched, since the UI was created.
+    pub fn memo_skips(&self) -> u64 {
+        self.memo_skips
     }
 
     /// Takes the sound cues posted since the last call, oldest first (render them with
@@ -1854,6 +1888,9 @@ impl<Msg: 'static> Ui<Msg> {
         if matches!(ev, UiEvent::Text(_)) && std::mem::take(&mut self.eat_text) {
             return false;
         }
+        if matches!(ev, UiEvent::PointerDown { .. }) {
+            self.cancel_chord();
+        }
         let key_down = matches!(ev, UiEvent::KeyDown { .. });
         let overlays = self.overlays.len();
         self.shortcut_hit = false;
@@ -1906,6 +1943,110 @@ impl<Msg: 'static> Ui<Msg> {
                 false
             }
             _ => false,
+        }
+    }
+
+    /// Every enabled widget's [`Widget::keychords`], in tree order (inside a focus trap, only its subtree).
+    fn keychord_bindings(&self) -> Vec<KeyBinding<Msg>> {
+        let mut out = Vec::new();
+        let mut stack = vec![self.trap.unwrap_or_else(|| self.tree.root())];
+        while let Some(id) = stack.pop() {
+            if let Some(n) = self.nodes.get(&id).filter(|n| !n.disabled) {
+                out.extend(n.widget.keychords().iter().cloned());
+            }
+            stack.extend(self.tree.children(id).iter().rev().copied());
+        }
+        out
+    }
+
+    /// Runs one stroke through the chord state machine; `true` if it was consumed (a chord fired,
+    /// a prefix grew, or a pending prefix was cancelled).
+    fn keychord(&mut self, code: &str, mods: Modifiers) -> bool {
+        let pending: Vec<Shortcut> = self.chord.as_ref().map(|c| c.strokes.clone()).unwrap_or_default();
+        if !pending.is_empty() && code == "Escape" {
+            self.cancel_chord();
+            self.shortcut_hit = true;
+            return true;
+        }
+        let n = pending.len();
+        // Text fields take characters through `UiEvent::Text`, so their `KeyDown` goes unhandled:
+        // while one is focused, a plain (or shifted) stroke must not start a chord such as `g g`.
+        let editing = self.focus.and_then(|f| self.nodes.get(&f)).is_some_and(|n| n.widget.ime_area().is_some());
+        if n == 0 && editing && !(mods.ctrl || mods.alt || mods.logo) {
+            return false;
+        }
+        let bindings = self.keychord_bindings();
+        let next: Vec<&KeyBinding<Msg>> = bindings
+            .iter()
+            .filter(|b| b.chord.len() > n && b.chord.strokes()[..n] == pending[..] && b.chord.strokes()[n].matches(code, mods))
+            .collect();
+        if next.is_empty() {
+            if n == 0 {
+                return false;
+            }
+            // Not a continuation of any chord: drop the prefix and swallow the stroke.
+            self.cancel_chord();
+            self.shortcut_hit = true;
+            return true;
+        }
+        self.shortcut_hit = true;
+        if let Some(done) = next.iter().find(|b| b.chord.len() == n + 1) {
+            let cb = done.on_press.clone();
+            self.cancel_chord();
+            cb.emit(&self.sink, ());
+            return true;
+        }
+        let mut strokes = pending;
+        strokes.push(next[0].chord.strokes()[n].clone());
+        self.cancel_chord();
+        self.chord = Some(PendingChord { strokes, since_ms: self.env.clock_ms(), hint: None });
+        true
+    }
+
+    /// Opens the hint overlay of a pending chord once it has waited [`CHORD_HINT_DELAY_MS`].
+    fn show_chord_hints(&mut self) {
+        let now = self.env.clock_ms();
+        let due = self.chord.as_ref().is_some_and(|c| c.hint.is_none() && now - c.since_ms >= CHORD_HINT_DELAY_MS);
+        if !due {
+            return;
+        }
+        let (prefix, rows) = (self.pending_chord().unwrap_or_default(), self.chord_hints());
+        if rows.is_empty() {
+            self.cancel_chord();
+            return;
+        }
+        let hints = ChordHints { prefix, rows };
+        let size = hints.size(&self.env);
+        let vp = self.queue.viewport();
+        let margin = self.env.theme.space(24.0);
+        let rect = Rect::new(((vp.w - size.w) / 2.0).max(0.0), (vp.h - size.h - margin).max(0.0), size.w, size.h);
+        let id = self.open_overlay(rect, hints, OverlayKind::Tooltip);
+        if let Some(c) = &mut self.chord {
+            c.hint = Some(id);
+        }
+    }
+
+    /// The strokes of the pending chord prefix (such as `"Ctrl+K"`), if any.
+    pub fn pending_chord(&self) -> Option<String> {
+        self.chord.as_ref().map(|c| c.strokes.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" "))
+    }
+
+    /// Continuations of the pending chord as `(remaining strokes, label)`, in binding order; empty
+    /// without a pending chord. This is what the hint overlay lists.
+    pub fn chord_hints(&self) -> Vec<(String, String)> {
+        let Some(c) = &self.chord else { return Vec::new() };
+        let n = c.strokes.len();
+        self.keychord_bindings()
+            .into_iter()
+            .filter(|b| b.chord.len() > n && b.chord.strokes()[..n] == c.strokes[..])
+            .map(|b| (b.chord.strokes()[n..].iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" "), b.label))
+            .collect()
+    }
+
+    /// Drops the pending chord prefix and closes its hint overlay.
+    pub fn cancel_chord(&mut self) {
+        if let Some(PendingChord { hint: Some(id), .. }) = self.chord.take() {
+            self.close_overlay(id);
         }
     }
 
@@ -2035,6 +2176,9 @@ impl<Msg: 'static> Ui<Msg> {
                 true
             }
             UiEvent::KeyDown { code, mods } => match code.as_str() {
+                // A pending chord owns the next stroke; modifiers on their own do not count.
+                "Alt" | "AltGraph" | "Control" | "Shift" | "Super" | "Meta" if self.chord.is_some() => false,
+                c if self.chord.is_some() => self.keychord(c, *mods),
                 "Tab" => {
                     self.move_focus(mods.shift);
                     true
@@ -2060,7 +2204,7 @@ impl<Msg: 'static> Ui<Msg> {
                 "F10" if mods.shift && self.context_menu_key() => true,
                 // A modifier on its own is not a shortcut (a lone Alt tap is, on release).
                 "Alt" | "AltGraph" | "Control" | "Shift" | "Super" | "Meta" => false,
-                c => self.shortcut(c, *mods),
+                c => self.keychord(c, *mods) || self.shortcut(c, *mods),
             },
             UiEvent::PointerDown { pos, button: MouseButton::Right } => {
                 let Some(hit) = self.tree.hit_test(*pos) else { return false };

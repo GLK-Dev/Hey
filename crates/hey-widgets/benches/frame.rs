@@ -9,7 +9,7 @@ use hey_layout::Style;
 use hey_render_cpu::CpuRenderer;
 use hey_style::{Theme, Variant};
 use hey_text::Fonts;
-use hey_widgets::{Button, Column, Label, Table, TableRow, Ui};
+use hey_widgets::{Button, Column, Label, Table, TableRow, Ui, View};
 use std::hint::black_box;
 use std::sync::Arc;
 
@@ -51,6 +51,27 @@ fn synthetic_list(w: f32, h: f32) -> DisplayList {
 }
 
 fn bench(c: &mut Criterion) {
+    {
+        // 0.3.8 acceptance: reconciling an unchanged memoized 5,000-node subtree stays under 100 µs.
+        let (fonts, id) = fonts();
+        let mut ui: Ui<()> = Ui::new(Theme::dark(), fonts, vec![id], MsgSink::new());
+        let root = ui.root();
+        let memo = |deps: u32| -> Vec<View<()>> {
+            vec![View::memo("big", Style::column(), deps, || {
+                (0..100u64)
+                    .map(|r| {
+                        View::container(
+                            r,
+                            Style::row(),
+                            (0..49u64).map(|c| View::leaf(c, (r, c), |ui, p| ui.add_container(p, Style::leaf()))).collect(),
+                        )
+                    })
+                    .collect()
+            })]
+        };
+        ui.reconcile(root, memo(1));
+        c.bench_function("memo_skip_5000_nodes", |b| b.iter(|| ui.reconcile(root, black_box(memo(1)))));
+    }
     let (fonts, id) = fonts();
     let vp = Size::new(1920.0, 1080.0);
 
