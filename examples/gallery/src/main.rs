@@ -11,15 +11,16 @@ use hey_materials::{GlassCluster, GlassLobe, GlassPanel, MaterialPreset, MeshBac
 use hey_shell::{App, Command};
 use hey_style::{Variant, WidgetState};
 use hey_widgets::{
-    dock_view_interactive, A11y, Button, Canvas, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, Dock, DockEvent,
-    DockNode, Dropdown, Env, GraphEvent, GraphNode, KeyMap, Label, List, MagneticReticle, MenuBar, MenuItem, NodeGraph, NumberInput,
-    OmniArg, OmniBar, OmniCommand, Panel, PanelId, PanelKind, ProgressBar, Radio, RadioGroup, Role, Slider, SortOrder, SoundCue,
-    SoundSynth, Splitter, Stagger, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent, TreeItem, TreeView,
-    VariableAxis, VariableLabel, VectorBinding, VectorIcon, VectorMachine, View, ViewTimeline, ViewTimelinePhase, Widget, Wire, WireStyle,
+    dock_view_interactive, A11y, Button, Canvas, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, DiffMode, DiffView, Dock,
+    DockEvent, DockNode, Dropdown, Env, GraphEvent, GraphNode, KeyMap, Label, List, MagneticReticle, MenuBar, MenuItem, NodeGraph,
+    NumberInput, OmniArg, OmniBar, OmniCommand, Panel, PanelId, PanelKind, ProgressBar, Radio, RadioGroup, Role, Slider, SortOrder,
+    SoundCue, SoundSynth, Splitter, Stagger, Table, TableEvent, TableRow, Tabs, TextArea, TextInput, TimeSpan, TimeUnit, TimelineScrubber,
+    TimelineTrack, Toggle, TreeEvent, TreeItem, TreeView, VariableAxis, VariableLabel, VectorBinding, VectorIcon, VectorMachine, View,
+    ViewTimeline, ViewTimelinePhase, Widget, Wire, WireStyle,
 };
 use std::{cell::Cell, rc::Rc};
 
-const TABS: [&str; 12] = [
+const TABS: [&str; 13] = [
     "Buttons",
     "Input",
     "Selection",
@@ -32,6 +33,7 @@ const TABS: [&str; 12] = [
     "Dock & RTL",
     "Micro-Machines",
     "Node Graph",
+    "Timeline & Diff",
 ];
 /// Sample rate the gallery renders sound cues at (there is no audio device output yet).
 const SOUND_RATE: u32 = 44_100;
@@ -84,6 +86,9 @@ enum Msg {
     Sound(SoundCue),
     Graph(GraphEvent),
     WireStyle(bool),
+    Seek(f64),
+    Rev(f64),
+    Unified(bool),
 }
 
 struct Model {
@@ -122,6 +127,9 @@ struct Model {
     wires: Vec<Wire>,
     chamfer: bool,
     graph_log: String,
+    playhead: f64,
+    rev: usize,
+    unified: bool,
 }
 
 fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
@@ -147,6 +155,9 @@ fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
             }
         }
         Msg::WireStyle(on) => m.chamfer = on,
+        Msg::Seek(t) => m.playhead = t,
+        Msg::Rev(r) => m.rev = (r as usize).clamp(1, REVISIONS.len() - 1),
+        Msg::Unified(on) => m.unified = on,
         Msg::Clicked(s) => m.last = format!("Clicked: {s}"),
         Msg::Text(s) => m.text = s,
         Msg::Notes(s) => m.notes = s,
@@ -507,6 +518,48 @@ fn sample_graph() -> Vec<GraphNode> {
     ]
 }
 
+/// Successive versions of a snippet, browsed with a step scrubber.
+const REVISIONS: [&str; 5] = [
+    "fn main() {\n    let speed = 10;\n    run(speed);\n}\n",
+    "fn main() {\n    let speed = 10;\n    let name = \"hey\";\n    run(speed);\n}\n",
+    "fn main() {\n    let speed = 25;\n    let name = \"hey\";\n    println!(\"{name}\");\n    run(speed);\n}\n",
+    "fn main() {\n    let speed = 25;\n    let name = \"hey\";\n    println!(\"{name}: {speed}\");\n    for i in 0..3 {\n        step(i);\n    }\n    run(speed);\n}\n",
+    "fn main() {\n    let speed = 25;\n    let name = \"hey\";\n    println!(\"{name}: {speed}\");\n    for i in 0..3 {\n        step(i);\n    }\n    finish();\n}\n",
+];
+
+fn timeline_diff_page(m: &Model) -> Vec<View<Msg>> {
+    let fps = (0..400).map(|i| (i as f64 * 10.0, 60.0 - (i as f32 * 0.07).sin() * 8.0 - if i % 53 == 0 { 25.0 } else { 0.0 }));
+    let anim = TimelineScrubber::new(4000.0, m.playhead)
+        .track(TimelineTrack::keys("Position", [0.0, 500.0, 1200.0, 1530.0, 2600.0, 3900.0]))
+        .track(TimelineTrack::values("FPS", fps))
+        .track(TimelineTrack::spans("Clips", [TimeSpan::new(200.0, 1400.0, "intro"), TimeSpan::new(1800.0, 3300.0, "main loop")]))
+        .on_seek(Callback::new(Msg::Seek))
+        .view("anim");
+    let revs = TimelineScrubber::new((REVISIONS.len() - 1) as f64, m.rev as f64)
+        .unit(TimeUnit::Steps)
+        .track(TimelineTrack::keys("Revisions", (0..REVISIONS.len()).map(|i| i as f64)))
+        .on_seek(Callback::new(Msg::Rev))
+        .view("revs");
+    let mode = if m.unified { DiffMode::Unified } else { DiffMode::SideBySide };
+    vec![
+        anim,
+        revs,
+        View::leaf("unified", m.unified, {
+            let on = m.unified;
+            move |ui, p| Toggle::add(ui, p, "Unified", on, Callback::new(Msg::Unified))
+        }),
+        DiffView::new(REVISIONS[m.rev - 1], REVISIONS[m.rev]).mode(mode).context(2).height(260.0).view("diff"),
+        label(
+            "td-hint",
+            format!(
+                "Revision {} vs {}. Scrub with the mouse (Alt: no snap), Ctrl+wheel zooms, , / . jump keys; n / p jump changes",
+                m.rev - 1,
+                m.rev
+            ),
+        ),
+    ]
+}
+
 fn node_graph_page(m: &Model) -> Vec<View<Msg>> {
     let style = if m.chamfer { WireStyle::Chamfer } else { WireStyle::Bezier };
     vec![
@@ -653,7 +706,8 @@ fn page(m: &Model) -> Vec<View<Msg>> {
         8 => motion_page(m),
         9 => dock_and_rtl_page(m),
         10 => micro_machines_page(m),
-        _ => node_graph_page(m),
+        11 => node_graph_page(m),
+        _ => timeline_diff_page(m),
     }
 }
 
@@ -839,6 +893,9 @@ fn main() {
         wires: vec![Wire::new(1, 0, 2, 0), Wire::new(1, 1, 3, 0), Wire::new(2, 0, 4, 0), Wire::new(3, 0, 4, 1), Wire::new(4, 0, 5, 0)],
         chamfer: false,
         graph_log: "Drag nodes and ports; Shift+drag selects; Ctrl+wheel zooms; F fits".into(),
+        playhead: 1530.0,
+        rev: 3,
+        unified: false,
     };
     let _ = Size::new(0.0, 0.0);
     if let Err(e) = App::new(model)

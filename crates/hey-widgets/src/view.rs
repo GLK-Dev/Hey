@@ -279,14 +279,15 @@ impl<Msg: 'static> Ui<Msg> {
                     match found {
                         Some((id, h)) if h == hash => id,
                         other => {
-                            let (state, had_focus) = match other {
+                            let (state, had_focus, had_press) = match other {
                                 Some((old_id, _)) => {
                                     let st = self.nodes.get(&old_id).and_then(|n| n.widget.save_state());
                                     let f = self.focused() == Some(old_id);
+                                    let p = self.is_pressed(old_id);
                                     self.remove_subtree(old_id);
-                                    (st, f)
+                                    (st, f, p)
                                 }
-                                None => (None, false),
+                                None => (None, false, false),
                             };
                             let id = build(self, parent);
                             if let (Some(st), Some(n)) = (state, self.nodes.get_mut(&id)) {
@@ -294,6 +295,9 @@ impl<Msg: 'static> Ui<Msg> {
                             }
                             if had_focus {
                                 self.focus_quiet(id);
+                            }
+                            if had_press {
+                                self.press_quiet(id);
                             }
                             self.keys.insert(id, (v.key, hash));
                             id

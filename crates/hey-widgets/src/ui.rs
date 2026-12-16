@@ -1017,6 +1017,17 @@ impl<Msg: 'static> Ui<Msg> {
         ok
     }
 
+    /// Whether `id` holds the pointer capture (pressed and not yet released).
+    pub(crate) fn is_pressed(&self, id: NodeId) -> bool {
+        self.pressed == Some(id)
+    }
+
+    /// Hands the pointer capture to `id` (a widget rebuilt mid-drag keeps receiving the drag).
+    pub(crate) fn press_quiet(&mut self, id: NodeId) {
+        self.pressed = Some(id);
+        self.hover = Some(id);
+    }
+
     /// Focuses `id` without telling the widgets (a rebuilt widget takes over its predecessor's focus).
     pub(crate) fn focus_quiet(&mut self, id: NodeId) -> bool {
         if self.focus_order().contains(&id) {
