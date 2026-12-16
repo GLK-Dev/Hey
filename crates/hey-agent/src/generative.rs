@@ -207,7 +207,7 @@ pub enum GenEvent {
     },
 }
 
-fn bounded_str(v: &Value, field: &str) -> Result<String, AgentError> {
+pub(crate) fn bounded_str(v: &Value, field: &str) -> Result<String, AgentError> {
     let Some(s) = v.as_str() else {
         return Err(AgentError::InvalidPatch(format!("expected string for `{field}`")));
     };
@@ -217,7 +217,7 @@ fn bounded_str(v: &Value, field: &str) -> Result<String, AgentError> {
     Ok(s.to_owned())
 }
 
-fn non_empty_id(v: &Value, field: &str) -> Result<String, AgentError> {
+pub(crate) fn non_empty_id(v: &Value, field: &str) -> Result<String, AgentError> {
     let s = bounded_str(v, field)?;
     if s.trim().is_empty() {
         return Err(AgentError::InvalidPatch(format!("identifier `{field}` must not be empty")));
@@ -465,15 +465,7 @@ impl GenerativeDeck {
         match patch {
             UiPatch::UpsertCard(card) => {
                 for b in &card.blocks {
-                    match b {
-                        GenBlock::CheckboxField { field_id, checked, .. } => {
-                            self.bool_values.entry((card.id.clone(), field_id.clone())).or_insert(*checked);
-                        }
-                        GenBlock::TextField { field_id, value, .. } => {
-                            self.text_values.entry((card.id.clone(), field_id.clone())).or_insert_with(|| value.clone());
-                        }
-                        _ => {}
-                    }
+                    self.register_field(&card.id, b);
                 }
                 if let Some(existing) = self.cards.iter_mut().find(|c| c.id == card.id) {
                     *existing = card;
@@ -502,6 +494,24 @@ impl GenerativeDeck {
         }
     }
 
+    /// Seeds the bound value of a form block (first writer wins, so live edits survive upserts).
+    pub(crate) fn register_field(&mut self, card_id: &str, block: &GenBlock) {
+        match block {
+            GenBlock::CheckboxField { field_id, checked, .. } => {
+                self.bool_values.entry((card_id.to_owned(), field_id.clone())).or_insert(*checked);
+            }
+            GenBlock::TextField { field_id, value, .. } => {
+                self.text_values.entry((card_id.to_owned(), field_id.clone())).or_insert_with(|| value.clone());
+            }
+            _ => {}
+        }
+    }
+
+    /// Mutable access to a card for in-place streaming deltas.
+    pub(crate) fn card_mut(&mut self, card_id: &str) -> Option<&mut GenerativeCard> {
+        self.cards.iter_mut().find(|c| c.id == card_id)
+    }
+
     /// Applies user field edits from [`GenEvent`] (`FieldToggled` / `FieldEdited`) to local deck state.
     pub fn handle_event(&mut self, event: &GenEvent) {
         match event {
@@ -518,13 +528,25 @@ impl GenerativeDeck {
     /// Renders all cards in the deck into native `hey-widgets` [`View`] trees, mapping interactions via `map_msg`.
     pub fn views<Msg: 'static>(&self, map_msg: impl Fn(GenEvent) -> Msg + Send + Sync + 'static) -> Vec<View<Msg>> {
         let map_msg = Arc::new(map_msg);
-        self.cards.iter().map(|card| self.render_card(card, &map_msg)).collect()
+        self.cards.iter().map(|card| self.render_card(card, &map_msg, false)).collect()
+    }
+
+    /// Renders one card; with `morph` every card and block springs in from transparent on mount
+    /// and the card's size springs as streamed blocks append.
+    pub(crate) fn card_view<Msg: 'static>(
+        &self,
+        card: &GenerativeCard,
+        map_msg: &Arc<impl Fn(GenEvent) -> Msg + Send + Sync + 'static>,
+        morph: bool,
+    ) -> View<Msg> {
+        self.render_card(card, map_msg, morph)
     }
 
     fn render_card<Msg: 'static>(
         &self,
         card: &GenerativeCard,
         map_msg: &Arc<impl Fn(GenEvent) -> Msg + Send + Sync + 'static>,
+        morph: bool,
     ) -> View<Msg> {
         let cid = &card.id;
         let mut children: Vec<View<Msg>> = Vec::new();
@@ -539,7 +561,8 @@ impl GenerativeDeck {
         children.push(View::container(Key::Name(format!("gen:{cid}:header")), Style::row().gap(12.0), header_items));
 
         for (idx, block) in card.blocks.iter().enumerate() {
-            children.push(self.render_block(cid, idx, block, map_msg));
+            let v = self.render_block(cid, idx, block, map_msg);
+            children.push(if morph { v.morph_from_opacity(0.0) } else { v });
         }
 
         if !card.trust.sources.is_empty() {
@@ -594,7 +617,12 @@ impl GenerativeDeck {
             children.push(View::container(Key::Name(format!("gen:{cid}:trust_bar")), Style::row().gap(8.0), trust_btns));
         }
 
-        View::container(Key::Name(format!("gen:{cid}")), Style::column().padding(Insets::all(12.0)).gap(8.0), children)
+        let v = View::container(Key::Name(format!("gen:{cid}")), Style::column().padding(Insets::all(12.0)).gap(8.0), children);
+        if morph {
+            v.morph_from_opacity(0.0)
+        } else {
+            v
+        }
     }
 
     fn render_block<Msg: 'static>(
@@ -669,7 +697,7 @@ impl GenerativeDeck {
                     Style::column().gap(4.0),
                     vec![
                         View::leaf(Key::Name(format!("gen:{cid}:field_lbl:{field_id}")), lbl.clone(), move |ui, p| Label::add(ui, p, &lbl)),
-                        View::leaf(Key::Name(format!("gen:{cid}:field:{field_id}")), (), move |ui, p| {
+                        View::leaf(Key::Name(format!("gen:{cid}:field:{field_id}")), cur.clone(), move |ui, p| {
                             TextInput::add(
                                 ui,
                                 p,

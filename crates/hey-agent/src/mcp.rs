@@ -256,6 +256,15 @@ impl McpServer {
                     }
                 }
             }),
+            json!({
+                "name": "a2ui_stream",
+                "description": "Streams A2UI JSONL deltas (begin/block/text/row/data/gate/end/remove) into the app's generative surface. Chunks may split lines; gated actions wait for the user's approval.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["jsonl"],
+                    "properties": { "jsonl": { "type": "string" } }
+                }
+            }),
         ]
     }
 
@@ -320,6 +329,15 @@ impl McpServer {
                 let payload = args.get("payload").unwrap_or(&Value::Null);
                 match host.dispatch_action(action, payload) {
                     Ok(()) => tool_text_ok(id, &format!("Dispatched action `{action}`")),
+                    Err(e) => tool_err(id, &e.to_string()),
+                }
+            }
+            "a2ui_stream" => {
+                let Some(jsonl) = args.get("jsonl").and_then(Value::as_str) else {
+                    return tool_err(id, "missing required string argument `jsonl`");
+                };
+                match host.dispatch_action(crate::stream::A2UI_ACTION, &json!({ "jsonl": jsonl })) {
+                    Ok(()) => tool_text_ok(id, &format!("Streamed {} byte(s) of A2UI", jsonl.len())),
                     Err(e) => tool_err(id, &e.to_string()),
                 }
             }

@@ -9,6 +9,7 @@
 //! 2. **Embedded MCP Server ([`McpServer`], [`McpTcpBridge`], `feature = "mcp"`)**
 //! 3. **Safe Declarative Generative UI ([`GenerativeCard`], [`UiPatch`], [`GenerativeDeck`])**
 //! 4. **Self-Healing Test Automation ([`SemanticRecording`], [`SelfHealingRunner`])**
+//! 5. **Streaming `A2UI` generative surfaces ([`A2uiSession`], [`JsonlDecoder`]) with approval gates**
 //!
 //! # Example
 //! ```rust
@@ -37,6 +38,7 @@ pub mod generative;
 pub mod healing;
 #[cfg(feature = "mcp")]
 pub mod mcp;
+pub mod stream;
 pub mod tree;
 
 pub use driver::{audit_ui, ActionRegistry, AgentHost, AuditReport, FrameCapture, RuntimeAgent, TimeTravelCmd};
@@ -49,6 +51,9 @@ pub use healing::{
 };
 #[cfg(feature = "mcp")]
 pub use mcp::{encode_base64, McpServer, McpTcpBridge};
+pub use stream::{
+    A2uiDelta, A2uiSession, ApprovalGate, GateDecision, JsonlDecoder, A2UI_ACTION, MAX_ERRORS, MAX_HELD_DELTAS, MAX_LINE_BYTES,
+};
 pub use tree::{format_key, parse_key_str, parse_role, role_name, AgentCapability, SemanticNode, SemanticTree, TargetSelector};
 
 #[cfg(test)]
