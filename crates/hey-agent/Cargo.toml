@@ -10,14 +10,14 @@ repository.workspace = true
 description = "AI-native agent control, embedded MCP server, declarative Generative UI, and self-healing tests for Hey UI"
 
 [dependencies]
-hey-core = { path = "../hey-core", version = "0.3.7" }
-hey-layout = { path = "../hey-layout", version = "0.3.7" }
-hey-style = { path = "../hey-style", version = "0.3.7" }
-hey-draw = { path = "../hey-draw", version = "0.3.7" }
-hey-widgets = { path = "../hey-widgets", version = "0.3.7" }
-hey-render-cpu = { path = "../hey-render-cpu", version = "0.3.7" }
-hey-shell = { path = "../hey-shell", version = "0.3.7", default-features = false }
-hey-test = { path = "../hey-test", version = "0.3.7" }
+hey-core = { path = "../hey-core", version = "0.3.8" }
+hey-layout = { path = "../hey-layout", version = "0.3.8" }
+hey-style = { path = "../hey-style", version = "0.3.8" }
+hey-draw = { path = "../hey-draw", version = "0.3.8" }
+hey-widgets = { path = "../hey-widgets", version = "0.3.8" }
+hey-render-cpu = { path = "../hey-render-cpu", version = "0.3.8" }
+hey-shell = { path = "../hey-shell", version = "0.3.8", default-features = false }
+hey-test = { path = "../hey-test", version = "0.3.8" }
 serde_json = { workspace = true }
 
 [features]

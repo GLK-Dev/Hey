@@ -4,6 +4,8 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-16
+
 ### Added
 - **Subtree view memoization (`0.3.8`)**: `View::memo(key, style, deps, build)` and `Ui::memo_skips`. When the hash of `deps` (and the theme) matches the live node, `build` is not called, no child `View`s are allocated and the subtree keeps its nodes and widget state. Benchmark `memo_skip_5000_nodes`: about 0.7 µs per skipped 5,000-node subtree.
 - **Multi-stroke key chords (`0.3.8`)**: `Keychord`, `KeyBinding`, `KeyMap` (a hidden, declarative node: `KeyMap::new().bind("Ctrl+K Ctrl+S", "Save all", cb).view(key)`), `Widget::keychords` and `Ui::pending_chord` / `chord_hints` / `cancel_chord`. The chord state machine in `Ui` only sees keys the focused widget did not handle; while a text field is focused, plain strokes never start a chord (`g g`). A complete chord wins over longer ones; Escape, a click or a non-continuing stroke cancels the prefix (and is swallowed); after `CHORD_HINT_DELAY_MS` (400 ms) a bottom-centre tooltip overlay lists the continuations.
