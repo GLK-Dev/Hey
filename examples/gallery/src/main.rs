@@ -12,10 +12,10 @@ use hey_shell::{App, Command};
 use hey_style::{Variant, WidgetState};
 use hey_widgets::{
     dock_view_interactive, A11y, Button, Canvas, Checkbox, Column, CommandPalette, ContextMenu, Date, DatePicker, Dock, DockEvent,
-    DockNode, Dropdown, Env, Label, List, MagneticReticle, MenuBar, MenuItem, NumberInput, Panel, PanelId, PanelKind, ProgressBar, Radio,
-    RadioGroup, Role, Slider, SortOrder, SoundCue, SoundSynth, Splitter, Stagger, Table, TableEvent, TableRow, Tabs, TextArea, TextInput,
-    Toggle, TreeEvent, TreeItem, TreeView, VariableAxis, VariableLabel, VectorBinding, VectorIcon, VectorMachine, View, ViewTimeline,
-    ViewTimelinePhase, Widget,
+    DockNode, Dropdown, Env, KeyMap, Label, List, MagneticReticle, MenuBar, MenuItem, NumberInput, OmniArg, OmniBar, OmniCommand, Panel,
+    PanelId, PanelKind, ProgressBar, Radio, RadioGroup, Role, Slider, SortOrder, SoundCue, SoundSynth, Splitter, Stagger, Table,
+    TableEvent, TableRow, Tabs, TextArea, TextInput, Toggle, TreeEvent, TreeItem, TreeView, VariableAxis, VariableLabel, VectorBinding,
+    VectorIcon, VectorMachine, View, ViewTimeline, ViewTimelinePhase, Widget,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -52,6 +52,7 @@ enum Msg {
     Table(TableEvent),
     Split(f32),
     Command(&'static str),
+    Omni(String),
     Number(f64),
     Date(Date),
     ToggleMorph,
@@ -124,6 +125,7 @@ fn update(m: &mut Model, msg: Msg) -> Command<Msg> {
         Msg::Table(_) => {}
         Msg::Split(r) => m.split = r,
         Msg::Command(c) => m.command = format!("Command: {c}"),
+        Msg::Omni(c) => m.command = format!("Command: {c}"),
         Msg::Number(v) => m.number = v,
         Msg::Date(d) => m.date = d,
         Msg::ToggleMorph => m.morph_expanded = !m.morph_expanded,
@@ -249,6 +251,23 @@ fn planets(sort: Option<(usize, SortOrder)>) -> Vec<(&'static str, u32, u32)> {
 
 fn command(label: &str, name: &'static str) -> MenuItem<Msg> {
     MenuItem::callback(label, Callback::new(move |_| Msg::Command(name)))
+}
+
+fn omnibar() -> View<Msg> {
+    OmniBar::new(vec![
+        OmniCommand::new("Go to line", |a| Msg::Omni(format!("go to {}:{}", a.get("line").unwrap_or("1"), a.get("column").unwrap_or("1"))))
+            .arg(OmniArg::number("line"))
+            .arg(OmniArg::number("column").optional().placeholder("column (optional)"))
+            .preview(|a| format!("Jump to line {}, column {}", a.get("line").unwrap_or("…"), a.get("column").unwrap_or("1"))),
+        OmniCommand::new("Set theme", |a| Msg::Omni(format!("theme {}", a.get("theme").unwrap_or_default())))
+            .arg(OmniArg::choice("theme", ["Dark", "Light", "High contrast"]))
+            .preview(|a| format!("Switch to the {} theme", a.get("theme").unwrap_or("…"))),
+        OmniCommand::new("Rename symbol", |a| Msg::Omni(format!("rename to {}", a.get("name").unwrap_or_default())))
+            .arg(OmniArg::text("name").placeholder("new name"))
+            .preview(|a| format!("Rename `model` to `{}` (3 references)", a.get("name").unwrap_or("…"))),
+        OmniCommand::new("Reload window", |_| Msg::Omni("reload".into())),
+    ])
+    .view("omnibar")
 }
 
 fn commands() -> Vec<MenuItem<Msg>> {
@@ -546,11 +565,17 @@ fn page(m: &Model) -> Vec<View<Msg>> {
         5 => vec![
             MenuBar::new().menu("&File", commands()).menu("&Edit", vec![command("&Undo", "undo").shortcut("Ctrl+Z")]).view("menubar"),
             CommandPalette::new(commands()).view("palette"),
+            omnibar(),
+            KeyMap::new()
+                .bind("Ctrl+K Ctrl+S", "Save all", Callback::new(|_| Msg::Omni("save all (chord)".into())))
+                .bind("Ctrl+K Z", "Zen mode", Callback::new(|_| Msg::Omni("zen mode (chord)".into())))
+                .bind("g g", "Go to top", Callback::new(|_| Msg::Omni("go to top (chord)".into())))
+                .view("keys"),
             ContextMenu::view(
                 "region",
                 Style::column().padding(Insets::all(16.0)),
                 vec![command("&Copy", "copy"), command("&Paste", "paste")],
-                vec![label("hint", "Right-click here, press Alt or F10 for the menu, Ctrl+Shift+P or F1 for the palette".into())],
+                vec![label("hint", "Right-click here, press Alt or F10 for the menu, Ctrl+Shift+P or F1 for the palette, Ctrl+P for the omnibar, Ctrl+K for chords".into())],
             ),
             label("command", m.command.clone()),
         ],

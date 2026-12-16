@@ -19,6 +19,7 @@ mod list;
 mod magnetic;
 mod menu;
 mod number;
+mod omnibar;
 mod overlay;
 mod palette;
 mod scrollbar;
@@ -50,6 +51,7 @@ pub use list::List;
 pub use magnetic::MagneticReticle;
 pub use menu::{ContextMenu, MenuBar, MenuItem, Shortcut};
 pub use number::NumberInput;
+pub use omnibar::{OmniArg, OmniArgKind, OmniArgs, OmniBar, OmniCommand};
 pub use overlay::{Dropdown, Menu, Modal, Toast, Tooltip};
 pub use palette::{fuzzy_score, CommandPalette};
 #[cfg(feature = "sound")]
